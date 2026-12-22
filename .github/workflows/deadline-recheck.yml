@@ -1,0 +1,48 @@
+name: Deadline recheck (KST)
+on:
+  push:
+    branches: [feature/deadline-recheck]
+    paths:
+      - deadline_recheck.py
+      - test_deadline_recheck.py
+      - .github/workflows/deadline-recheck.yml
+  workflow_dispatch:
+    inputs:
+      write:
+        type: boolean
+        default: false
+        description: 'Explicitly write verified changes and new candidates'
+  schedule:
+    - cron: '0 3 * * *' # 12:00 KST
+permissions:
+  contents: read
+concurrency:
+  group: core-job-collector
+  cancel-in-progress: false
+jobs:
+  recheck:
+    if: github.event_name != 'schedule' || vars.ENABLE_DEADLINE_RECHECK == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+      SPREADSHEET_ID: ${{ secrets.SPREADSHEET_ID }}
+      BRAVE_SEARCH_API_KEY: ${{ secrets.BRAVE_SEARCH_API_KEY }}
+      EVENT_NAME: ${{ github.event_name }}
+      MANUAL_WRITE: ${{ inputs.write }}
+      ENABLE_DEADLINE_RECHECK: ${{ vars.ENABLE_DEADLINE_RECHECK }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements.txt
+      - run: python -m unittest -v test_deadline_recheck
+      - name: Live DB read and independent deadline checks
+        shell: bash
+        run: |
+          args=()
+          if [[ "$EVENT_NAME" == "workflow_dispatch" && "$MANUAL_WRITE" == "true" ]] || [[ "$EVENT_NAME" == "schedule" && "$ENABLE_DEADLINE_RECHECK" == "true" ]]; then
+            args+=(--write)
+          fi
+          python deadline_recheck.py "${args[@]}"
