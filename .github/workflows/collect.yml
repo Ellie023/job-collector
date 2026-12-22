@@ -1,5 +1,13 @@
 name: Core company job collection
 on:
+  push:
+    branches: [main]
+    paths:
+      - 'collector.py'
+      - 'sources.json'
+      - 'requirements.txt'
+      - 'tests/**'
+      - '.github/workflows/collect.yml'
   workflow_dispatch:
     inputs:
       source:
@@ -40,7 +48,11 @@ jobs:
         shell: bash
         run: |
           args=(--browser --report report.json)
-          if [[ -n "$REQUESTED_SOURCE" ]]; then args+=(--source "$REQUESTED_SOURCE"); fi
+          if [[ "$EVENT_NAME" == "push" ]]; then
+            args+=(--source "당근")
+          elif [[ -n "$REQUESTED_SOURCE" ]]; then
+            args+=(--source "$REQUESTED_SOURCE")
+          fi
           if [[ "$EVENT_NAME" == "workflow_dispatch" && "$MANUAL_WRITE" == "true" ]] || [[ "$EVENT_NAME" == "schedule" && "$ENABLE_WRITES" == "true" ]]; then
             args+=(--write)
           fi
