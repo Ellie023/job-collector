@@ -1,0 +1,47 @@
+name: Audit 17 official career sources (read-only)
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/audit-sources.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      max-parallel: 5
+      matrix:
+        company: [당근, 메가존클라우드, 네이버, 네이버클라우드, 카카오, 라인플러스, 쿠팡, 우아한형제들, 토스, NHN Cloud, KT Cloud, 삼성SDS, LG CNS, 베스핀글로벌, 가비아, 카페24, 스마일샤크]
+    env:
+      COMPANY: ${{ matrix.company }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements.txt
+      - run: playwright install chromium
+      - name: Search source without Sheets access
+        run: python collector.py --source "$COMPANY" --browser --max-pages 3 --report report.json
+      - name: Print audit counters
+        if: always()
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          p = Path("report.json")
+          if not p.exists():
+              print("AUDIT: no report; source not verified.")
+          else:
+              for r in json.loads(p.read_text()):
+                  print("AUDIT:", json.dumps({k:r.get(k) for k in ("company","status","detail_links","found","details","saved","reason")}, ensure_ascii=False))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: audit-${{ strategy.job-index }}
+          path: report.json
+          if-no-files-found: warn
