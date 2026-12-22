@@ -1,0 +1,75 @@
+name: Verify Sheets integration (one candidate)
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/verify-sheets.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: core-job-collector
+  cancel-in-progress: false
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+      SPREADSHEET_ID: ${{ secrets.SPREADSHEET_ID }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements.txt
+      - name: Validate credential, fetch official candidate and append with readback
+        shell: bash
+        run: |
+          python - <<'PY'
+          import json, sys
+          from pathlib import Path
+          from collector import Sheet, DB, fetch, classify, norm, same, db_error
+          url = "https://career.megazone.com/job_posting/bSlXALTm"
+          title = "AI Full-Stack Engineer (Junior)"
+          try:
+              sheet = Sheet()
+              before = sheet.read(DB, "A:S")
+              print(f"Sheets authentication and header read OK; existing records={len(before)-1}", flush=True)
+          except Exception as exc:
+              print("Sheets connection failed: " + db_error(exc), file=sys.stderr)
+              sys.exit(1)
+          try:
+              src = next(s for s in json.loads(Path("sources.json").read_text()) if s["company"] == "메가존클라우드")
+              page = fetch(url)
+              body = norm(" ".join(page.body))
+              if not all(x in body for x in (title, "신입", "지원하기", "채용 시 마감")):
+                  raise RuntimeError("Official page identity/open-status guard failed")
+              row = classify(src, url, f"[메가존클라우드] {title} 정규직 신입", page)
+              if not row:
+                  raise RuntimeError("Candidate classification rejected")
+              row[2:5] = ["bSlXALTm", title, url]
+              row[8:15] = ["수시", "접수 중", "정규직(전환 평가기간 3개월 계약직)", "신입~8년 미만; AI/ML 프로젝트, 웹 또는 백엔드 프레임워크, CSP 배포/실습, Python·SQL; 핵심역량 4개 이상; 졸업예정 허용 미명시", "경기 과천(본사)", "AI 모델·서비스 구현, 아키텍처 기반 개발·테스트·운영, 클라우드/MLOps·Docker·데이터·API 개발", "중"]
+              row[16] = "장애인·보훈 우대"
+              row[17] = "공식 상세 및 지원하기 표시 확인; 게시일·졸업예정 지원 가능 여부 미확인"
+              row[18] = "Python 단일 후보 저장·재조회 검증; 공식 상세: " + url
+              print("Official candidate fetched and verified: " + title, flush=True)
+          except Exception as exc:
+              print("Official candidate check failed: " + type(exc).__name__ + ": " + str(exc)[:160], file=sys.stderr)
+              sys.exit(1)
+          try:
+              added = sheet.save(row)
+              after = sheet.read(DB, "A:S")
+              if after[:len(before)] != before:
+                  raise RuntimeError("Existing records changed during test; stop")
+              matches = [r for r in after[1:] if same(r, row)]
+              if len(matches) != 1:
+                  raise RuntimeError("Readback duplicate/missing")
+              if added and matches[0] != row:
+                  raise RuntimeError("Readback mismatch")
+              print(f"Append verified={int(added)}; matching rows={len(matches)}; existing records unchanged; total records={len(after)-1}", flush=True)
+              if not added:
+                  print("Candidate already present; no write performed.")
+          except Exception as exc:
+              print("DB append or verification failure: " + db_error(exc), file=sys.stderr)
+              sys.exit(1)
+          PY
