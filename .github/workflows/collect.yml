@@ -1,0 +1,53 @@
+name: Core company job collection
+on:
+  workflow_dispatch:
+    inputs:
+      source:
+        description: 'Optional exact company name (e.g. 메가존클라우드)'
+        type: string
+        default: ''
+      write:
+        description: 'Write verified new candidates and coverage to existing DB'
+        type: boolean
+        default: false
+  schedule:
+    - cron: '0 21 * * *' # 06:00 KST
+permissions:
+  contents: read
+concurrency:
+  group: core-job-collector
+  cancel-in-progress: false
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+      SPREADSHEET_ID: ${{ secrets.SPREADSHEET_ID }}
+      ENABLE_WRITES: ${{ vars.ENABLE_WRITES }}
+      REQUESTED_SOURCE: ${{ inputs.source }}
+      MANUAL_WRITE: ${{ inputs.write }}
+      EVENT_NAME: ${{ github.event_name }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements.txt
+      - run: python -m unittest discover -s tests -v
+      - run: playwright install --with-deps chromium
+      - name: Collect and verify
+        shell: bash
+        run: |
+          args=(--browser --report report.json)
+          if [[ -n "$REQUESTED_SOURCE" ]]; then args+=(--source "$REQUESTED_SOURCE"); fi
+          if [[ "$EVENT_NAME" == "workflow_dispatch" && "$MANUAL_WRITE" == "true" ]] || [[ "$EVENT_NAME" == "schedule" && "$ENABLE_WRITES" == "true" ]]; then
+            args+=(--write)
+          fi
+          python collector.py "${args[@]}"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: collection-report
+          path: report.json
+          if-no-files-found: warn
