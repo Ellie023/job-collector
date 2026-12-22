@@ -69,6 +69,11 @@ jobs:
               print(f"Append verified={int(added)}; matching rows={len(matches)}; existing records unchanged; total records={len(after)-1}", flush=True)
               if not added:
                   print("Candidate already present; no write performed.")
+              if sheet.save(row):
+                  raise RuntimeError("Duplicate regression: a second append occurred")
+              if sheet.read(DB, "A:S") != after:
+                  raise RuntimeError("DB changed during duplicate check")
+              print("Duplicate guard verified; repeated save made no changes.", flush=True)
           except Exception as exc:
               print("DB append or verification failure: " + db_error(exc), file=sys.stderr)
               sys.exit(1)
