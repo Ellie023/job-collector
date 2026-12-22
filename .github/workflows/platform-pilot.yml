@@ -1,0 +1,50 @@
+name: Platform real posting validation
+on:
+  push:
+    branches: [feature/platform-disability-collector]
+    paths: ['.github/workflows/platform-pilot.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: core-job-collector
+  cancel-in-progress: false
+jobs:
+  pilot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements.txt
+      - run: python -m unittest discover -s tests -v
+      - name: Real public detail to append, readback and duplicate test
+        env:
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+          SPREADSHEET_ID: ${{ secrets.SPREADSHEET_ID }}
+        shell: bash
+        run: |
+          set +e
+          python platform_collector.py --source 원티드 --detail-url 'https://www.wanted.co.kr/wd/403302' --report pilot-dry.json
+          set -e
+          python -c 'import json; r=json.load(open("pilot-dry.json"))[0]; assert r["found"]==1, "live candidate parsing failed"'
+          set +e
+          python platform_collector.py --source 원티드 --detail-url 'https://www.wanted.co.kr/wd/403302' --write --report pilot-write.json
+          python platform_collector.py --source 원티드 --detail-url 'https://www.wanted.co.kr/wd/403302' --write --report pilot-repeat.json
+          set -e
+          python - <<'PY'
+          import json
+          a=json.load(open("pilot-write.json"))[0]
+          b=json.load(open("pilot-repeat.json"))[0]
+          assert a.get("saved",0)+a.get("duplicates",0)==1 and a.get("history_verified") and not a.get("final_missing"), "first write or duplicate check failed"
+          assert b.get("saved",0)==0 and b.get("duplicates",0)==1 and b.get("history_verified"), "idempotency failed"
+          print("LIVE validation:", "new saved" if a["saved"] else "already present", "repeat duplicate verified; history readback verified")
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: platform-pilot-report
+          path: pilot-*.json
+          retention-days: 7
