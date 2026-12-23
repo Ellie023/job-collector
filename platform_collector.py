@@ -6,6 +6,7 @@ from urllib.parse import urlsplit, urljoin, parse_qs, urlencode
 from urllib.request import Request, urlopen
 from urllib.error import HTTPError
 from collector import HTML, Sheet, HEAD, DB, COVER, HISTORY, TECH, JUNIOR, FRONT, norm, structured, now, stamp, deadline_serial, db_error as core_db_error, browser_links
+import job_identity
 from platform_sources import sources, TECH_WORDS
 from platform_api import discover_api
 from platform_report import ReportError, load_key, write_recovery, read_recovery
@@ -263,6 +264,7 @@ def classify_detail(src,url,label,page):
         qual=qual or pick_text(body,r"(?:자격요건|지원자격)\s+",r"우대사항|접수기간|기업정보",650)
         kind=kind or pick_text(body,r"(?:고용형태|근무형태)\s+",r"경력|급여|지원자격|근무시간",70)
         if not date:date=date_from(pick_text(body,r"마감일\s+",r"접수방법|근무지역|기업정보",70))
+    if key=="jasoseol":date=job_identity.jasoseol_deadline(body) or job_identity.jasoseol_clock(date)
     evidence=norm(" ".join([title,jd,qual,kind]))
     if CLOSED.search(evidence) or CLOSED.search(body[max(0,body.find(title)):max(0,body.find(title))+350]):return None,"마감 표시"
     if not (TECH.search(title) or TECH_EXTRA.search(title) or (key=="kead" and (TECH.search(jd) or TECH_EXTRA.search(jd)))):return None,"기술 직무 근거 부족"
@@ -305,22 +307,14 @@ def identities(r):
                 n=source_number(k,u)
                 if n:out.add((k,n))
     return out
-def company_key(s):return re.sub(r"\s|주식회사|\(주\)|㈜","",s or "").casefold()
 def title_key(s):return re.sub(r"\W","",s or "").casefold()
 def match_kind(old,new):
     """'duplicate' = certain; 'similar' = human review, never silently dropped or appended."""
+    kind=job_identity.classify(old,new,extra=identities,today=now().date())
+    if kind:return "similar" if kind=="review" else kind
     def v(r,i):return str(r[i] or "") if i<len(r) else ""
-    if v(old,0)==v(new,0):return "duplicate"
-    mine,theirs=identities(new),identities(old)
-    if mine&theirs:return "duplicate"
-    if company_key(v(old,1))!=company_key(v(new,1)):return ""
+    if not job_identity.same_employer(v(old,1),v(new,1)):return ""
     a,b=title_key(v(old,3)),title_key(v(new,3))
-    if a==b:
-        end=old[8] if len(old)>8 else None
-        expired=isinstance(end,(int,float)) and end<deadline_serial(now().date().isoformat())[0]
-        # Same title but another posting number on one platform, or an ended posting: repost or other team.
-        renumbered={k for k,_ in mine}&{k for k,_ in theirs}
-        return "similar" if expired or renumbered else "duplicate"
     if min(len(a),len(b))>=6 and (a in b or b in a):return "similar"
     return ""
 def duplicate(old,new):return match_kind(old,new)=="duplicate"
@@ -330,7 +324,9 @@ class PlatformSheet(Sheet):
         if existing[0]!=HEAD:raise RuntimeError("DB header mismatch")
         kinds={match_kind(r,row) for r in existing[1:]}
         if "duplicate" in kinds:return "duplicate"
-        if "similar" in kinds:return "similar"
+        if "similar" in kinds:
+            self.note_review(row,"기존 공고와 유사: 재게시·다른 팀·중복 여부 확인")
+            return "similar"
         try:self.append_verified(DB,"A:S",row)
         except Exception:
             # A lost response can leave a committed row. Never blindly retry append.

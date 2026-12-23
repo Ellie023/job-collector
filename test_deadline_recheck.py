@@ -221,7 +221,8 @@ class RepairTests(unittest.TestCase):
         p=page_of("<h1>인하공업전문대학</h1><p>접수기간 2026년 12월 10일 15:00 ~ 2026년 12월 31일 14:59</p>")
         self.assertAlmostEqual(auxiliary_deadline(p,"https://jasoseol.com/recruit/107646",row)[0][0],46387+1439/1440,5)
         self.assertAlmostEqual(auxiliary_deadline(p,"https://www.catch.co.kr/NCS/RecruitInfoDetails/1",row)[0][0],46387+899/1440,5)
-        self.assertEqual(jasoseol_kst("2026-12-31T18:00:00+09:00"),"2026-12-31T18:00:00+09:00")
+        p.rendered=True  # Rendered in KST by our browser: never shift the clock twice.
+        self.assertEqual(auxiliary_deadline(p,"https://jasoseol.com/recruit/107646",row)[0][0],46387)
     def test_retry_only_for_dropped_connection(self):
         calls=[]
         class Opener:
@@ -243,6 +244,47 @@ class RepairTests(unittest.TestCase):
             return [(c,c) for c in data.get(page,"")],10
         with patch("deadline_sources.time.sleep"): records,complete=ds.paged(load,start=1)
         self.assertTrue(complete); self.assertEqual("".join(sorted(records)),"abcdefghij")
+    def test_listing_never_swaps_a_missing_number_for_the_same_title(self):
+        jobs=[ds.posting("2002","Server Developer","https://toss.im/career/job-detail?gh_jid=2002","A",None)]
+        url="https://toss.im/career/job-detail?gh_jid=1001"
+        for number,link in (("1001",url),("",url),("1001","")):
+            self.assertIsNone(listed(jobs,pad(["id","토스",number,"Server Developer",link]),{"toss.im"}),(number,link))
+        row=pad(["id","토스","555","Server Developer"]);row[18]="https://www.wanted.co.kr/wd/555"
+        self.assertEqual(listed(jobs,row,{"toss.im"})["_id"],"2002")  # 555 is Wanted's number.
+        self.assertEqual(listed(jobs,pad(["id","토스","2002","바뀐 제목"]),{"toss.im"})["_id"],"2002")
+    def test_closing_notice_without_a_date(self):
+        row=pad(["id","에이컴퍼니","1","개발자"]);row[8]=46380;row[10]="정규직";row[18]="https://m.saramin.co.kr/job-search/view?rec_idx=1"
+        page=page_of("<h1>개발자</h1><p>에이컴퍼니 본 채용정보는 마감되었습니다</p>")
+        self.assertEqual(auxiliary_deadline(page,"https://m.saramin.co.kr/job-search/view?rec_idx=1",row),(None,True,False,True))
+        with self.assertRaisesRegex(AuditError,"마감일 표기 없음"): auxiliary_deadline(page_of("<h1>개발자</h1><p>에이컴퍼니</p>"),"https://m.saramin.co.kr/job-search/view?rec_idx=1",row)
+        history=[]
+        class Fake:
+            def read(self,tab,range_): return [HEAD,row] if tab==DB else []
+            def append_verified(self,tab,range_,r): history.append((tab,r))
+        def revisit(r,browser=None,listings=None): return revisit_auxiliary(r,lambda url,hosts:(url,page))
+        with patch("deadline_recheck.revisit_auxiliary",revisit), patch("deadline_recheck.source_search",lambda src,*a,**k:([],{"source":src["company"],"status":"검색 성공","reason":"","dated":0})):
+            stats=run(Fake(),NOW,write=True,listings=Listings(lambda url,hosts:{}))
+        self.assertEqual((stats["platform_closed"],stats["auxiliary_date_differences"],stats["patches"],stats["write_errors"]),(1,0,0,0))
+        self.assertEqual({t for t,_ in history},{HISTORY})
+        self.assertTrue(any("날짜 표기 없음 (공고 마감됨)" in r[8] for _,r in history))
+    def test_ineligible_and_doubtful_candidates_are_not_saved(self):
+        link="https://www.wanted.co.kr/wd/1"
+        def job(text): return {"title":"백엔드 개발자","description":text,"hiringOrganization":{"name":"A사"},"jobLocation":{"address":{"addressCountry":"KR","addressRegion":"서울"}},"validThrough":"2026-12-24"}
+        def outcome(text,rows=()):
+            saved=[];noted=[]
+            class Fake:
+                def read(self,tab,range_): return [HEAD,*rows] if tab==DB else []
+                def append_verified(self,*a): pass
+                def save(self,r): saved.append(r); return True
+                def note_review(self,r,why): noted.append(why)
+            def search(src,*a,**k): return ([(link,job(text))] if src["company"]=="원티드" else []),{"source":src["company"],"status":"검색 성공","reason":"","dated":0}
+            with patch("deadline_recheck.source_search",search): stats=run(Fake(),NOW,write=True,listings=Listings(lambda url,hosts:{}))
+            self.assertEqual(stats["write_errors"],0)
+            return len(saved),noted
+        self.assertEqual(outcome("신입 정규직 백엔드 개발"),(1,[]))
+        for text in ("신입 정규직<br>석사 학위 소지자","신입 정규직<br>경력 3년 필수","신입 정규직<br>2026년 8월 이전 졸업자만 지원"):
+            self.assertEqual(outcome(text),(0,[]),text)
+        self.assertEqual(outcome("신입 정규직<br>2026년 8월 졸업자"),(0,["졸업 시기 조건 확인 필요"]))
     def test_closed_row_is_not_due(self):
         row=pad(["id","A","1","t"]);row[8]=46379;row[9]="마감";row[10]="인턴"
         class Fake:

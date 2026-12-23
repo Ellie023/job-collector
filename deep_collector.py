@@ -17,6 +17,8 @@ from collector import (ROOT, DB, COVER, HISTORY, HEAD, HTML, Sheet, canonical,
                        deadline_serial, now, stamp, norm, structured, links,
                        db_error, CLOSED)
 import deep_adapters
+import job_identity
+from job_identity import CORE_ALIASES
 
 TASK = "요일별 심층 탐색"
 DAYS = {"mon": 1, "tue": 2, "wed": 3, "thu": 4, "fri": 5}
@@ -39,12 +41,6 @@ OPEN_TO_NEW = re.compile(r"신입|경력\s*무관|new[- ]grad|entry[- ]level",re
 DEGREE = re.compile(r"(?:석사|박사)\s*(?:학위\s*)?(?:필수|이상)|(?:master'?s|doctoral|phd)\s*(?:degree\s*)?(?:required|or higher)|must (?:have|hold) (?:a )?(?:master'?s|phd)",re.I)
 PREFERRED = re.compile(r"우대|선호|preferred|nice to have|bonus|plus",re.I)
 POSTING = re.compile(r"^(?:채용공고|채용 정보|recruitment|careers|open roles|jobs?|지원하기|apply(?: now)?|상세보기|더보기)$",re.I)
-CORE_ALIASES = {"naver":"네이버","navercorp":"네이버","navercloud":"네이버클라우드","navercloudcorp":"네이버클라우드",
- "kakao":"카카오","lineplus":"라인플러스","coupang":"쿠팡","woowahan":"우아한형제들","daangn":"당근",
- "viva republica":"토스","비바리퍼블리카":"토스","toss":"토스","nhncloud":"NHN Cloud","ktcloud":"KT Cloud",
- "samsungsds":"삼성SDS","lgcns":"LG CNS","megazonecloud":"메가존클라우드","bespinglobal":"베스핀글로벌",
- "gabia":"가비아","cafe24":"카페24","smileshark":"스마일샤크","moloco":"몰로코","sendbird":"센드버드",
- "google":"구글코리아","googlekorea":"구글코리아","sap":"SAP 한국","sapkorea":"SAP 한국"}
 def key(s):
     s = re.sub(r"(주식회사|\(주\)|㈜|\binc\.?\b|\bltd\.?\b)", "", str(s or ""), flags=re.I)
     return re.sub(r"[^\w가-힣]", "", s.casefold())
@@ -198,20 +194,8 @@ def row_for(src,url,title,text,*,company="",location="",number="",posted="",dead
     return row,"후보"
 
 def same_or_suspect(a,b):
-    # Existing IDs are kept; equal URL/number plus title, or company+title, is a
-    # conservative duplicate/suspect. Different roles under one bulk recruitment are separate.
-    get=lambda r,i: str(r[i] or "") if len(r)>i else ""
-    if get(a,0) and get(a,0)==get(b,0): return True
-    ta,tb=key(get(a,3)),key(get(b,3))
-    equal_role=bool(ta and ta==tb)
-    company=employer_key(get(a,1))==employer_key(get(b,1))
-    if company and equal_role: return True
-    if equal_role and get(a,4) and get(b,4) and canonical(get(a,4))==canonical(get(b,4)): return True
-    if company and get(a,2) and get(a,2)==get(b,2) and equal_role: return True
-    # External URL may appear only in history S, not E.
-    for url,other in ((get(a,4),b),(get(b,4),a)):
-        if equal_role and url and url in get(other,18): return True
-    return False
+    # Existing IDs are kept. Different roles under one bulk recruitment URL stay separate.
+    return job_identity.classify(a,b,bulk=True)=="duplicate"
 
 class DeepSheet(Sheet):
     def __init__(self):
@@ -227,7 +211,9 @@ class DeepSheet(Sheet):
         return {r[0]:(i,r) for i,r in enumerate(cov,1) if i>=28 and len(r)>9 and r[8]=="요일별 심층"}
     def save(self,row):
         rows=self.read(DB,"A:S")
-        if any(same_or_suspect(r,row) for r in rows[1:]): return False
+        kind=job_identity.verdict(rows[1:],row,bulk=True)
+        if kind=="review": self.note_review(row)
+        if kind: return False
         self.append_verified(DB,"A:S",row)
         return True
     def record_source(self,src,result,group_results,expected):
