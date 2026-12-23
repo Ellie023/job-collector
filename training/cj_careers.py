@@ -9,7 +9,8 @@ BASE = "https://recruit.cj.net/recruit/ko/recruit/recruit/"
 LISTING = BASE + "list.fo"
 API = BASE + "searchNewGonggoList.fo"
 PAGE_SIZE = 100
-# Filter codes printed on the listing page: A 신입, B 경력. Anything else is kept.
+# Codes in live rows (2026-12-23): A 신입, B 경력, E 신입·경력. Anything but B alone is kept.
+# The listing also returns finished postings, so dates decide the state.
 CAREER_ONLY = {"B"}
 TECH = re.compile(r"(?<!사업)(?<!제품)(?<!상품)(?<!메뉴)(?<!콘텐츠)개발|엔지니어|engineer|developer|\bIT\b|\bS/?W\b|소프트웨어|"
                   r"\bAI\b|인공지능|데이터|\bdata|클라우드|cloud|인프라|서버|백엔드|backend|devops|SRE|네트워크|정보보안|정보보호|모의해킹|\bDBA\b", re.I)
@@ -103,6 +104,6 @@ def collect_cj(source, now, getter=request_page):
     return {**base, "coverage": "complete" if complete else "partial",
             "primary_status": "evidence" if rows else "unverified", "primary_gaps": [] if complete else [LISTING],
             "listing": {"total": total, "read": len(rows), "entry_level": len(entry), "matched": len(found),
-                        "other_entry": [f"{title(r)} / {r.get('compnm')} / {r.get('job_cd_nm')}" for r in entry if not technical(r)]},
+                        "other_entry": [f"{title(r)} / {r.get('compnm')} / {r.get('job_cd_nm')}" for r in entry if not technical(r) and signal(r, now)["state"] != "closed"]},
             "live_signals": [s for s in found if s["state"] != "closed"],
             "closed_signals": sum(s["state"] == "closed" for s in found), "pages": [page]}

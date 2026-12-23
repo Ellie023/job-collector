@@ -36,6 +36,11 @@ class CjTests(unittest.TestCase):
     def test_mixed_career_and_entry_is_kept(self):
         self.assertEqual(self.titles(row("J1", "백엔드 개발 신입/경력", "B", zz_target_2="A")), ["백엔드 개발 신입/경력"])
 
+    def test_other_entry_lists_only_unfinished_non_technical(self):
+        r = collect_cj(SRC, NOW, pages([row("J1", "사무지원", job="사무보조"), row("J2", "생산직 신입", end="2026.12.16"),
+                                        row("J3", "창고관리 신입/경력", "E", job="생산관리")]))
+        self.assertEqual([t.split(" / ")[0] for t in r["listing"]["other_entry"]], ["사무지원", "창고관리 신입/경력"])
+
     def test_paging_and_links(self):
         r = collect_cj(SRC, NOW, pages([row("8900", "AI Engineer", gubun="1")], [row("J2", "Data Engineer")]))
         self.assertEqual((r["coverage"], r["listing"]["read"]), ("complete", 2))
