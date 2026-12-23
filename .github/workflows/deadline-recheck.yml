@@ -5,6 +5,7 @@ on:
     paths:
       - deadline_recheck.py
       - test_deadline_recheck.py
+      - deadline_official_sources.json
       - .github/workflows/deadline-recheck.yml
   workflow_dispatch:
     inputs:
@@ -38,10 +39,15 @@ jobs:
           python-version: '3.12'
       - run: pip install -r requirements.txt
       - run: python -m unittest -v test_deadline_recheck
+      - name: Isolated Sheets write and readback test
+        if: github.event_name == 'push'
+        run: python deadline_recheck.py --integration-test
+      - name: Install Chromium for ordinary JS rendering
+        run: playwright install --with-deps chromium
       - name: Live DB read and independent deadline checks
         shell: bash
         run: |
-          args=()
+          args=(--browser)
           if [[ "$EVENT_NAME" == "workflow_dispatch" && "$MANUAL_WRITE" == "true" ]] || [[ "$EVENT_NAME" == "schedule" && "$ENABLE_DEADLINE_RECHECK" == "true" ]]; then
             args+=(--write)
           fi
