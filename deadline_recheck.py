@@ -15,7 +15,7 @@ from collector import (DB, COVER, HISTORY, HEAD, KST, HTML, ROOT, Sheet, TECH,
 EPOCH = dt.datetime(1899, 12, 30)
 TASK = "IT 채용 마감 재점검"
 PLATFORMS = [
-    ("사람인", "https://www.saramin.co.kr/zf_user/jobs/list/job-category", r"/(?:zf_user/jobs/relay/view|zf_user/jobs/view)"),
+    ("사람인", "https://www.saramin.co.kr/zf_user/jobs/list/job-category", r"/(?:job-search/view|zf_user/jobs/relay/view|zf_user/jobs/view)"),
     ("잡코리아", "https://www.jobkorea.co.kr/recruit/joblist", r"/Recruit/GI_Read/\d+"),
     ("자소설닷컴", "https://jasoseol.com/recruit", r"/(?:recruit|recruitment)/\d+"),
     ("원티드", "https://www.wanted.co.kr/wdlist", r"/wd/\d+"),
@@ -41,7 +41,7 @@ def identity(url):
     p = u.urlsplit(url)
     query = sorted((k,v) for k,v in u.parse_qsl(p.query, keep_blank_values=True)
                    if not k.lower().startswith("utm_"))
-    return (host(url), p.path.rstrip("/"), tuple(query))
+    return (host(url), u.unquote(p.path).rstrip("/"), tuple(query))
 
 def safe_url(url):
     p = u.urlsplit(url)
@@ -62,6 +62,8 @@ def fetch_page(url, allowed):
     if not authorized(url, allowed):
         raise ValueError("untrusted host")
     opener = req.build_opener(Redirect(allowed))
+    p = u.urlsplit(url)
+    url = u.urlunsplit((p.scheme,p.netloc,u.quote(p.path,safe="/%:@!$&'()*+,;=-._~"),u.quote(p.query,safe="=&%:+;/?@,-._~"),""))
     request = req.Request(url, headers={"User-Agent":"CareerMonitor/1.0", "Accept":"text/html"})
     with opener.open(request, timeout=12) as response:
         final = response.geturl()
@@ -137,7 +139,7 @@ def evidence(job, current, official):
         if explicit_closed or expired:
             state = "마감됨"
         elif explicit_open:
-            state = "접수중"
+            state = "접수 중"
     note = parsed[2] if parsed else "마감 시각/시간대 미확인"
     if expired and explicit_open:
         note += "; 접수 상태와 마감 시각 충돌"
@@ -146,7 +148,10 @@ def evidence(job, current, official):
 def proposed(row, job, current):
     parsed, state, note = evidence(job,current,True)
     patch = {}
-    if parsed and row[8] != parsed[0]:
+    # A date-only source does not disprove an existing exact time on that date.
+    same_day_only = (parsed and parsed[1] is None and isinstance(row[8],(int,float))
+                     and int(row[8]) == int(parsed[0]))
+    if parsed and not same_day_only and row[8] != parsed[0] and "충돌" not in note:
         patch["I"] = parsed[0]
     if state and state != row[9]:
         patch["J"] = state
@@ -199,9 +204,74 @@ def brave_links(key, url, day):
         data = json.load(response)
     return [(r.get("url",""),r.get("title","")) for r in data.get("web",{}).get("results",[])]
 
+AUX_HOSTS = {
+    "사람인":{"www.saramin.co.kr","m.saramin.co.kr","saramin.co.kr"},
+    "잡코리아":{"www.jobkorea.co.kr","jobkorea.co.kr","m.jobkorea.co.kr"},
+    "원티드":{"www.wanted.co.kr","wanted.co.kr"},
+}
+AUX_DETAILS = {
+    "사람인":r"/(?:job-search/view|zf_user/jobs/relay/view|zf_user/jobs/view)\?[^#]*rec_idx=\d+",
+    "잡코리아":r"/Recruit/GI_Read/\d+",
+    "원티드":r"/wd/\d+",
+}
+
+def auxiliary_urls(row):
+    out={}
+    for url in re.findall(r"https://[^\s;|<>]+",str(row[18] or "")):
+        url=url.rstrip(".,)")
+        for name,base,pattern in PLATFORMS:
+            allowed={host(base),*AUX_HOSTS.get(name,set())}
+            if authorized(url,allowed) and re.search(AUX_DETAILS.get(name,pattern),url,re.I):
+                out.setdefault(identity(url),(name,url,allowed))
+    return list(out.values())
+
+def normalized_title(value):
+    # Only common job-board display suffixes and whitespace, not arbitrary fuzzy matches.
+    value=re.sub(r"\s*(?:모집|채용 공고|채용)\s*$","",norm(value))
+    return re.sub(r"\s+","",value).casefold()
+
+def auxiliary_deadline(page,url,row):
+    job=exact_job(page,url)
+    if job and normalized_title(job.get("title"))==normalized_title(str(row[3])):
+        org=job.get("hiringOrganization",{})
+        if isinstance(org,dict) and norm(org.get("name","")).casefold()==norm(str(row[1])).casefold():
+            return parse_deadline(job.get("validThrough"))
+    # Public platform detail date label, only if the exact title and employer are visible.
+    if not any(normalized_title(h)==normalized_title(str(row[3])) for h in page.h1):
+        return None
+    body=norm(" ".join(page.body))
+    if not re.search(r"(?<![\w])"+re.escape(str(row[1]))+r"(?![\w])",body):
+        return None
+    matches=re.findall(r"마감일\s*(20\d{2})[.\-/]\s*(\d{1,2})[.\-/]\s*(\d{1,2})(?:\s*\([월화수목금토일]\))?",body)
+    if len(set(matches))!=1:
+        return None
+    y,m,d=map(int,matches[0])
+    try:
+        return parse_deadline(dt.date(y,m,d).isoformat())
+    except ValueError:
+        return None
+
+def revisit_auxiliary(row,fetch=fetch_page):
+    confirmed=[]
+    attempts=0
+    for name,url,allowed in auxiliary_urls(row):
+        attempts+=1
+        try:
+            final,page=fetch(url,allowed)
+            if identity(final)!=identity(url):
+                continue
+            date=auxiliary_deadline(page,url,row)
+            if date:
+                confirmed.append((name,date))
+        except Exception:
+            continue
+    return attempts,confirmed
+
 def source_search(src, current, platform=False, key="", limit=8, fetch=fetch_page):
     name, url, pattern = src["company"], src["url"], src["detail"]
     hosts = {host(url), *src.get("hosts",[])}
+    if platform:
+        hosts |= AUX_HOSTS.get(name,set())
     links = {}
     errors = []
     try:
@@ -238,7 +308,7 @@ def source_search(src, current, platform=False, key="", limit=8, fetch=fetch_pag
                 results.append((link,job))
         except Exception as exc:
             errors.append("상세 "+type(exc).__name__)
-    return results, {"source":name,"status":"부분 확인" if raw or not errors else "접근 실패",
+    return results, {"source":name,"status":"부분 확인" if links or (raw and not errors) else "접근 실패" if not raw and errors else "부분 확인",
                      "links":len(links),"checked":min(len(links),limit),"dated":len(results),
                      "reason":"; ".join(dict.fromkeys(errors)) or "제한 목록/상세 샘플; 전수 아님"}
 
@@ -295,17 +365,16 @@ def run(sheet,current,write=False,limit=8):
     done=morning_done(history,current.date())
     core=json.loads((ROOT/"sources.json").read_text())
     registry={s["company"]:s for s in core}
-    stats={"db_rows":len(rows)-1,"due":0,"official_verified":0,"patches":0,"patches_verified":0,"unverified":0,"new_candidates":0,"saved":0,"duplicates":0,"write_errors":0,"sources":[]}
+    stats={"db_rows":len(rows)-1,"due":0,"official_verified":0,"auxiliary_attempts":0,"auxiliary_verified":0,"auxiliary_date_differences":0,"patches":0,"patches_verified":0,"unverified":0,"new_candidates":0,"saved":0,"duplicates":0,"write_errors":0,"sources":[]}
     for number,raw in enumerate(rows[1:],2):
         row=pad(raw)
         if not date_in_window(row[8],current.date()) or not row[0] or not re.search(r"정규직|인턴|신입",str(row[10])) or re.search(r"계약직|어시스턴트",str(row[10])):
             continue
         stats["due"]+=1
         src=registry.get(row[1])
-        if not src:
-            stats["unverified"]+=1
-            continue
         try:
+            if not src:
+                raise ValueError("official employer not registered")
             allowed={host(src["url"]),*src.get("hosts",[])}
             url=str(row[4])
             if not authorized(url,allowed) or not re.search(src["detail"],url,re.I):
@@ -327,6 +396,21 @@ def run(sheet,current,write=False,limit=8):
                     stats["write_errors"]+=1
         except Exception:
             stats["unverified"]+=1
+            attempted,confirmed=revisit_auxiliary(row)
+            stats["auxiliary_attempts"]+=attempted
+            stats["auxiliary_verified"]+=bool(confirmed)
+            # Auxiliary evidence never overwrites official date or reception state.
+            old_day=int(row[8]) if isinstance(row[8],(int,float)) else None
+            differences=[(source,parsed) for source,parsed in confirmed if old_day is not None and int(parsed[0])!=old_day]
+            stats["auxiliary_date_differences"]+=bool(differences)
+            if write and confirmed:
+                try:
+                    values=", ".join(f"{name}: {(EPOCH+dt.timedelta(days=parsed[0])).date().isoformat()}" for name,parsed in confirmed)
+                    sheet.append_verified(HISTORY,"A:I",[current.strftime("%Y-%m-%d %H:%M:%S"),TASK,"보조 출처 재점검",
+                        "부분 확인","공식 날짜/접수 상태 미확인","미확인",1,len(confirmed),
+                        f"{row[0]} | {values}; 공식 검증 전 DB 상태 유지"])
+                except Exception:
+                    stats["write_errors"]+=1
     sources=[(dict(company=n,url=url,detail=p),True) for n,url,p in PLATFORMS]
     sources.extend((s,False) for s in core if s["company"] not in done)
     for src,platform in sources:
