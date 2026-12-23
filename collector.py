@@ -126,7 +126,8 @@ def classify(src,url,label,page):
     if re.search(r"경력\s*\d+\s*년\s*이상",label) and not JUNIOR.search(title): return None
     # No unsupported assumptions about location, deadline or actual apply button.
     tech=bool(TECH.search(title+" "+label))
-    kind="인턴" if re.search(r"인턴|\bintern",title+" "+label,re.I) else "계약직" if "계약직" in title+" "+label else "정규직" if "정규직" in label or eligibility.employment_kind(job.get("employmentType"))=="정규직" else "고용형태 미확인"
+    declared_kind=eligibility.employment_kind(job.get("employmentType"),title,label,job.get("description"))
+    kind="인턴" if re.search(r"인턴|\bintern",title+" "+label,re.I) or declared_kind=="인턴" else "계약직" if "계약직" in title+" "+label or declared_kind=="계약직" else "정규직" if "정규직" in label or declared_kind=="정규직" else "고용형태 미확인"
     roll="수시" if re.search(r"상시 모집|상시채용|채용\s*시\s*(?:까지|마감)|채용시까지",label+" "+body[:1200]) else None
     deadline, note=deadline_serial(job.get("validThrough") or roll)
     if isinstance(deadline,(float,int)) and deadline < deadline_serial(now().date().isoformat())[0]: return None

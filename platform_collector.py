@@ -264,6 +264,8 @@ def classify_detail(src,url,label,page):
         kind=kind or pick_text(body,r"(?:고용형태|근무형태)\s+",r"경력|급여|지원자격|근무시간",70)
         if not date:date=date_from(pick_text(body,r"마감일\s+",r"접수방법|근무지역|기업정보",70))
     if key=="jasoseol":date=job_identity.jasoseol_deadline(body) or job_identity.jasoseol_clock(date)
+    if eligibility.fixed_term(title,job.get("description"),jd) and not re.search(r"인턴|\bintern(?:ship)?\b",title+" "+kind,re.I):
+        kind="계약직"
     evidence=norm(" ".join([title,jd,qual,kind]))
     if CLOSED.search(evidence) or CLOSED.search(body[max(0,body.find(title)):max(0,body.find(title))+350]):return None,"마감 표시"
     if not (TECH.search(title) or TECH_EXTRA.search(title) or (key=="kead" and (TECH.search(jd) or TECH_EXTRA.search(jd)))):return None,"기술 직무 근거 부족"

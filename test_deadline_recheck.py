@@ -283,6 +283,12 @@ class RepairTests(unittest.TestCase):
         self.assertEqual(outcome(),(0,1))
         self.assertEqual(outcome(size="small"),(0,0))
         self.assertEqual(outcome(region="서울",employmentType="CONTRACTOR"),(0,0))
+        self.assertEqual(outcome(region="부산 서구 송도",size="small"),(0,0))
+        for text in ("This is a 12-month fixed-term position.", "This is a temporary role.",
+                     "Employment is for a fixed term of 12 months."):
+            self.assertEqual(outcome(region="서울",description="Java. "+text),(0,0),text)
+        self.assertEqual(outcome(region="서울",description="Required Qualifications\nExperience: 3 years of backend development"),(0,1))
+        self.assertEqual(outcome(region="서울",description="Preferred Qualifications\nExperience: 3 years of backend development"),(1,0))
     def test_ineligible_and_doubtful_candidates_are_not_saved(self):
         link="https://www.wanted.co.kr/wd/1"
         def job(text): return {"title":"백엔드 개발자","description":text,"hiringOrganization":{"name":"A사"},"jobLocation":{"address":{"addressCountry":"KR","addressRegion":"서울"}},"validThrough":"2026-12-24"}

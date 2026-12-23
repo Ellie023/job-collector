@@ -9,8 +9,10 @@ from functools import lru_cache
 from pathlib import Path
 
 GRADUATION = (2027, 2)
-HEAD = r"(?:우대\s*(?:사항|조건|자격)|자격\s*요건|지원\s*자격|필수\s*(?:자격|사항|요건)|주요\s*업무|담당\s*업무|preferred qualifications|nice to have|(?:basic|minimum|required) qualifications)"
+REQUIRED_SECTION = r"(?:자격\s*요건|지원\s*자격|필수\s*(?:자격|사항|요건)|(?:basic|minimum|required) qualifications)"
+HEAD = r"(?:우대\s*(?:사항|조건|자격)|"+REQUIRED_SECTION+r"|주요\s*업무|담당\s*업무|preferred qualifications|nice to have|(?:key |job )?responsibilities|what you(?:'ll| will) do)"
 PREFERRED_HEAD = re.compile(r"^\W*(?:우대\s*(?:사항|조건|자격)|preferred qualifications|nice to have)", re.I)
+REQUIRED_HEAD = re.compile(r"^\W*"+REQUIRED_SECTION, re.I)
 OTHER_HEAD = re.compile(r"^\W*"+HEAD, re.I)
 PREFERRED = re.compile(r"우대|선호|preferred|a plus\b", re.I)
 DEGREE = re.compile(r"(?:석사|박사|석[·/]?박사)\s*(?:학위)?\s*(?:이상|필수|소지|취득|졸업|학위자|\(?예정)|(?:master'?s|ph\.?d\.?|doctoral)\s*(?:degree)?\s*(?:is\s*)?(?:required|or higher)", re.I)
@@ -22,21 +24,28 @@ ONLY_GRADUATED = re.compile(r"졸업\s*예정자?\s*(?:는|은)?\s*(?:지원\s*)
 DATE = re.compile(r"(?:(20\d{2})\s*(?:년|[./-])|(?<!\d)['’]?(2\d|3[0-5])\s*년(?!\s*이상))\s*(?:(\d{1,2})\s*월?)?((?:\s*[,/·]\s*\d{1,2}\s*월)*)")
 
 
-def segments(text):
-    """Requirement lines only. HTML blocks, bullets and inline section headings all end a line."""
+def _section_segments(text):
+    """Non-preferred lines, retaining whether a required section is active."""
     text = html.unescape(str(text or ""))
     text = re.sub(r"<(?:br|/?(?:p|li|ul|ol|div|h\d|tr|dt|dd))\b[^>]*>", "\n", text, flags=re.I)
     text = re.sub(r"<[^>]+>", " ", text)
     text = re.sub("("+HEAD+")", r"\n\1", text, flags=re.I)
     preferred = False
+    required = False
     for line in re.split(r"[\n\r;•]|\.\s+(?=\D)", text):
         line = re.sub(r"\s+", " ", line).strip()
         if not line:
             continue
         if OTHER_HEAD.match(line):
             preferred = bool(PREFERRED_HEAD.match(line))
+            required = bool(REQUIRED_HEAD.match(line))
         if not preferred and not PREFERRED.search(line):
-            yield line
+            yield line, required
+
+def segments(text):
+    """Requirement lines only. HTML blocks, bullets and inline section headings all end a line."""
+    for line, _ in _section_segments(text):
+        yield line
 
 def graduation(line):
     """'' fine, '제외' certain conflict, '검토' unclear."""
@@ -89,15 +98,15 @@ def graduation_check(*texts):
 YEARS = re.compile(r"(?<![\d.])(?<!\d[-–~])(?<!\d [-–~] )(\d{1,2})\s*(?:\+|or more)?\s*(?:(?:[-–—~]|to)\s*\d{1,2}\s*\+?\s*)?(?:years?|yrs?)\b", re.I)
 ENGLISH_REQUIRED = re.compile(r"\bat least\b|\bmin(?:imum|\.)|\brequir|\bmust\b|\d\s*\+|\bor more\b|^\W*\d", re.I)
 
-def english_experience(line):
-    if not re.search(r"\bexperience\b", line, re.I) or not ENGLISH_REQUIRED.search(line) or OPEN_TO_NEW.search(line):
+def english_experience(line, required_section=False):
+    if not re.search(r"\bexperience\b", line, re.I) or not (required_section or ENGLISH_REQUIRED.search(line)) or OPEN_TO_NEW.search(line):
         return False
-    return any(int(m[1]) >= 1 and not re.search(r"(?:up to|less than|under|within|maximum(?: of)?)\s*$", line[:m.start()], re.I)
+    return any(int(m[1]) >= 1 and not re.search(r"(?:up to|at most|no more than|less than|under|within|maximum(?: of)?)\s*$", line[:m.start()], re.I)
                for m in YEARS.finditer(line))
 
 def experience_check(title, *texts):
     """English experience requirements. A junior title contradicts them, so a person decides."""
-    if not any(english_experience(line) for text in (title, *texts) for line in segments(text)):
+    if not any(english_experience(line, required) for text in (title, *texts) for line, required in _section_segments(text)):
         return "", ""
     junior = re.search(r"신입|인턴|\b(?:intern(?:ship)?|junior)\b", str(title or ""), re.I) or OPEN_TO_NEW.search(str(title or ""))
     return ("검토", "신입·경력 조건 상충") if junior else ("제외", "경력 필수")
@@ -110,9 +119,14 @@ METRO = re.compile(r"서울|경기|인천|수도권|재택|성남|분당|판교|
                    r"|\b(?:Seoul|Gyeonggi|Incheon|Pangyo|Bundang|Seongnam|Suwon|remote)\b", re.I)
 PROVINCES = re.compile(r"부산|대구|광주|대전|울산|세종|강원|충북|충남|충청|전북|전남|전라|경북|경남|경상|제주"
                        r"|\b(?:Busan|Daegu|Gwangju|Daejeon|Ulsan|Sejong|Gangwon|Chungcheong|Jeolla|Gyeongsang|Jeju)", re.I)
+METRO_REGION = re.compile(r"서울|경기|인천|수도권|\b(?:Seoul|Gyeonggi|Incheon)\b", re.I)
+REMOTE = re.compile(r"재택|\bremote\b", re.I)
+NOT_REMOTE = re.compile(r"재택\s*(?:근무\s*)?(?:불가|없음)|\b(?:not remote|no remote)\b", re.I)
+PLACE_SEPARATOR = re.compile(r"[;|/\n]|,(?=\s*(?:"+METRO_REGION.pattern+"|"+PROVINCES.pattern+"))", re.I)
 KOREA = {"KR", "KOR", "KOREA", "SOUTH KOREA", "REPUBLIC OF KOREA", "대한민국", "한국"}
-SIZE = re.compile(r"(?:기업\s*(?:형태|구분|규모)|회사\s*규모)\s*[:：]?\s*(?=([^\n]{0,25}))")
-SIZE_NAME = re.compile(r"대기업|중견기업|중소기업|소기업|스타트업")
+SIZE = re.compile(r"(?:기업\s*(?:형태|구분|규모)|회사\s*규모)\s*[:：]?\s*")
+SIZE_VALUE = re.compile(r"(?:\d{1,4}\s*대기업|대기업|중견기업|중소기업|소기업|스타트업)(?=$|[\s,;/|()·])")
+SIZE_RELATION = re.compile(r"^\s*\(?\s*(?:계열사|계열회사|자회사|협력사|고객사)")
 
 def job_places(job):
     """Korean workplaces of a JobPosting. Without a country the address itself must name a Korean region."""
@@ -132,9 +146,18 @@ def job_places(job):
 
 def company_size(text):
     """'large' or 'small' from an explicit company-size field; "" when absent or contradictory."""
-    # A search form lists every size after the label, which is contradictory too.
-    names = [n for x in SIZE.findall(str(text or "")) for n in SIZE_NAME.findall(x)]
-    kinds = {"large" if n in ("대기업", "중견기업") else "small" for n in names}
+    text = str(text or "")
+    kinds = set()
+    for label in SIZE.finditer(text):
+        rest = text[label.end():]
+        # Only a value immediately after the field counts; never search nearby
+        # recommendation/qualification text. Adjacent values can be conflicting.
+        while (value := SIZE_VALUE.match(rest)):
+            rest = rest[value.end():]
+            if SIZE_RELATION.match(rest):
+                break  # A group/customer relationship does not prove employer size.
+            kinds.add("large" if value[0].endswith("대기업") or value[0]=="중견기업" else "small")
+            rest = rest.lstrip(" \t\r\n,;/|·")
     return kinds.pop() if len(kinds) == 1 else ""
 
 @lru_cache(maxsize=1)
@@ -150,18 +173,48 @@ def targeted(company):
     from job_identity import same_employer
     return any(same_employer(company, name) for name in _targets())
 
+def metro_location(location):
+    """Use an explicit province before an ambiguous locality such as Songdo."""
+    for part in PLACE_SEPARATOR.split(str(location or "")):
+        if REMOTE.search(part) and not NOT_REMOTE.search(part):
+            return True
+        metro, province = METRO_REGION.search(part), PROVINCES.search(part)
+        if metro or province:
+            if metro and (not province or metro.start() < province.start()):
+                return True
+        elif METRO.search(REMOTE.sub("", part)):
+            return True
+    return False
+
 def region_check(location, company, size=""):
     """Outside the capital area only large and mid-sized employers are saved; an unknown size waits for review."""
-    if not str(location or "").strip() or METRO.search(location) or size == "large" or targeted(company):
+    if not str(location or "").strip() or metro_location(location) or size == "large" or targeted(company):
         return "", ""
     return ("제외", "수도권 외 중소기업") if size == "small" else ("검토", "수도권 외 근무지: 기업 규모 확인 필요")
 
-def employment_kind(value):
-    """'정규직', '인턴', '계약직' or "" from schema.org employmentType (string or list)."""
+FIXED_TERM = re.compile(
+    r"\bfixed[- ]term\s+(?:role|position|appointment|employment|assignment|job|contract|of\s+\d+)"
+    r"|\btemporary\s+(?:role|position|appointment|employment|assignment|job|contract)"
+    r"|\b(?:employment|job type|employment type)\s*[:：]\s*(?:fixed[- ]term|temporary)\b"
+    r"|(?:고용형태|근무형태|채용형태)\s*[:：]?\s*(?:계약직|기간제)", re.I)
+
+def fixed_term(*texts):
+    """Explicit employment wording, not incidental 'temporary' work tasks."""
+    for text in texts:
+        for line in segments(text):
+            for match in FIXED_TERM.finditer(line):
+                prefix = line[:match.start()]
+                if re.search(r"(?:\bnot(?:\s+an?)?|\bno|\bnon[- ]|\brather than|\bexperience\s+(?:in|with|as)(?:\s+an?)?)\s*$", prefix, re.I):
+                    continue
+                return True
+    return False
+
+def employment_kind(value, *posting_text):
+    """Explicit fixed-term evidence takes precedence over FULL_TIME hours."""
     text = " ".join(map(str, value)) if isinstance(value, list) else str(value or "")
     if re.search(r"인턴|\bintern(?:ship)?\b", text, re.I):
         return "인턴"
-    if re.search(r"계약|기간제|contract|temporary", text, re.I):
+    if re.search(r"계약|기간제|contract|temporary|fixed[- ]term", text, re.I) or fixed_term(*posting_text):
         return "계약직"
     return "정규직" if re.search(r"정규직|full[_ -]?time|permanent", text, re.I) else ""
 

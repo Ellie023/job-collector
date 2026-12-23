@@ -184,7 +184,8 @@ def row_for(src,url,title,text,*,company="",location="",number="",posted="",dead
         day=deadline_serial(now().date().isoformat())[0]
         if end<day: return None,"마감 날짜 경과"
     label=title+" "+str(employment)
-    kind="인턴" if re.search(r"인턴|\bintern",label,re.I) else "어시스턴트" if re.search(r"어시스턴트|\bassistant",title,re.I) else "계약직" if re.search(r"계약직|contract",label,re.I) else "정규직" if re.search(r"정규직|full.time|permanent",label,re.I) else "미확인"
+    declared_kind=eligibility.employment_kind(employment,title,text)
+    kind="인턴" if re.search(r"인턴|\bintern",label,re.I) else "어시스턴트" if re.search(r"어시스턴트|\bassistant",title,re.I) else "계약직" if re.search(r"계약직|contract",label,re.I) or declared_kind=="계약직" else "정규직" if re.search(r"정규직|full.time|permanent",label,re.I) else "미확인"
     uid=employer_key(company)+"-"+hashlib.sha256((canonical(url)+"|"+key(title)).encode()).hexdigest()[:16]
     # The board entry/official posting is not equivalent to tested submission.
     # For a platform listing the URL belongs in source history, never official URL.
@@ -456,7 +457,7 @@ def collect_source(src,args,sheet=None):
             details+=1; row,why=row_for(src,url,title,**fields)
             if not row:
                 review.append({"url":url,"title":title,"reason":why}); continue
-            limit,why=eligibility.strictest(eligibility.graduation_check(title,fields.get("text")),region_check(src,row[1],row[12],fields.get("text")))
+            limit,why=eligibility.strictest(eligibility.graduation_check(title,fields.get("text")),eligibility.experience_check(title,fields.get("text")),region_check(src,row[1],row[12],fields.get("text")))
             if limit:
                 review.append({"url":url,"title":title,"reason":why})
                 if sheet and limit=="검토":

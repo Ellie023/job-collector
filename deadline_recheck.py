@@ -714,7 +714,8 @@ def candidate(src, link, job, current, platform):
         return None
     if eligibility.check(title,job.get("description"))[0]=="제외":
         return None
-    kind = "인턴" if re.search(r"인턴|\bintern(?:ship)?\b",title+" "+str(job.get("employmentType","")),re.I) else "정규직" if "정규직" in scope or eligibility.employment_kind(job.get("employmentType"))=="정규직" else None
+    declared_kind = eligibility.employment_kind(job.get("employmentType"), title, job.get("description"))
+    kind = "인턴" if re.search(r"인턴|\bintern(?:ship)?\b",title+" "+str(job.get("employmentType","")),re.I) else "정규직" if declared_kind!="계약직" and ("정규직" in scope or declared_kind=="정규직") else None
     if not kind:
         return None
     company = job.get("hiringOrganization",{})
