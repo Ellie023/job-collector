@@ -1,0 +1,4 @@
+[
+  {"company":"SAP","url":"https://jobs.sap.com/en/jobs/","detail":"/en/jobs/[0-9]+/[^/?#]+","aliases":["에스에이피(SAP)","SAP Korea","SAP IT Business Systeme"],"scope":"SAP 공식 채용 상세 (한국 근무 별도 확인)"},
+  {"company":"카이트로닉스","url":"https://www.kitronyx.co.kr/recruit","detail":"(?!)","aliases":["(주)카이트로닉스","주식회사 카이트로닉스"],"scope":"공식 채용 안내가 잡코리아 목록을 연결함. 직접 상세가 아니므로 플랫폼을 공식 마감으로 승격하지 않음."}
+]
