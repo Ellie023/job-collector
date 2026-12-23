@@ -103,6 +103,6 @@ def collect_cj(source, now, getter=request_page):
     return {**base, "coverage": "complete" if complete else "partial",
             "primary_status": "evidence" if rows else "unverified", "primary_gaps": [] if complete else [LISTING],
             "listing": {"total": total, "read": len(rows), "entry_level": len(entry), "matched": len(found),
-                        "entry_titles": [title(r) for r in entry if r.get("compnm") == IT_COMPANY]},
+                        "other_entry": [f"{title(r)} / {r.get('compnm')} / {r.get('job_cd_nm')}" for r in entry if not technical(r)]},
             "live_signals": [s for s in found if s["state"] != "closed"],
             "closed_signals": sum(s["state"] == "closed" for s in found), "pages": [page]}

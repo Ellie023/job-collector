@@ -218,7 +218,7 @@ def summary(results):
         lines.append(f'| {r["source"]} | {r["primary_status"]} | {len(r["live_signals"])} | {r["closed_signals"]} | {gaps} |')
     for r in results:
         if r.get("listing"):
-            n=r["listing"]; lines+=["",f'{r["source"]}: 전체 {n["total"]}건 중 {n["read"]}건 확인, 신입·인턴 가능 {n["entry_level"]}건, 그중 기술 직무 {n["matched"]}건']
+            n=r["listing"]; lines+=["",f'{r["source"]}: 전체 {n["total"]}건 중 {n["read"]}건 확인, 신입·인턴 가능 {n["entry_level"]}건, 그중 기술 직무 {n["matched"]}건',"","<details><summary>기술 직무로 보지 않은 신입·인턴 공고</summary>","",*[f"- {cell(t)}" for t in n["other_entry"]],"","</details>"]
     if any(p["status"]=="blocked" for r in results for p in r["pages"]):
         lines+=["","`blocked`: 해당 서버가 이 실행 환경의 연결을 받지 않음. 국내 PC에서 `--source` 로 실행해야 함."]
     lines+=["","### 검토할 모집 신호 (자격·마감은 원문 확인 필요)",""]
