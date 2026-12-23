@@ -4,6 +4,7 @@ Each adapter returns (jobs, complete). complete is True only when every record t
 listing itself declares was received. Jobs are JobPosting-shaped dicts, with:
   _id     posting number at the source
   _entry  False when the source explicitly says prior experience is required
+  _career the listing's own career field ("신입", "경력무관", ...), "" when it has none
 Naive timestamps are read as KST only here, for Korean employers' own sites.
 """
 import datetime as dt
@@ -40,8 +41,8 @@ def kst_iso(value):
         return None
 
 
-def posting(number, title, url, company, deadline, *, status=None, kind="", text="", place="", korea=True, posted="", entry=None):
-    return {"_id": str(number), "_entry": entry, "title": str(title or "").strip(), "url": url,
+def posting(number, title, url, company, deadline, *, status=None, kind="", text="", place="", korea=True, posted="", entry=None, career=""):
+    return {"_id": str(number), "_entry": entry, "_career": "경력무관" if career == "무관" else career, "title": str(title or "").strip(), "url": url,
             "validThrough": deadline, "jobStatus": status, "datePosted": posted, "employmentType": kind,
             "identifier": {"value": str(number)}, "hiringOrganization": {"name": company},
             "description": " ; ".join(x for x in (kind, text) if x),
@@ -98,7 +99,7 @@ def naver(base, affiliate):
             jobs.append(posting(x["annoId"], x.get("annoSubject"), f"{base}/rcrt/view.do?annoId={x['annoId']}", company,
                 kst_iso(x.get("endYmdTime")), status="open" if str(x.get("stateCdNm", "")).startswith("채용진행중") else None,
                 kind=kind, text=" ; ".join([career, str(x.get("classCdNm") or ""), str(x.get("subJobCdNm") or "")]),
-                posted=(kst_iso(x.get("staYmdTime")) or "")[:10], entry=False if career == "경력" else None))
+                posted=(kst_iso(x.get("staYmdTime")) or "")[:10], entry=False if career == "경력" else None, career=career))
         return jobs, complete
     return adapter
 
@@ -163,7 +164,7 @@ def greenhouse(url, key="jobs"):
             career = str(field("Prior Experience") or "")
             jobs.append(posting(x["id"], x.get("title"), x.get("absolute_url"), company, deadline, kind=kind, text=career,
                 place=place, korea=bool(KOREA.search(place)), posted=str(x.get("first_published") or "")[:10],
-                entry=False if career == "경력" else None))
+                entry=False if career == "경력" else None, career=career))
         total = (data.get("meta") or {}).get("total", len(records))
         return jobs, len(records) == total
     return adapter

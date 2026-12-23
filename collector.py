@@ -7,6 +7,7 @@ import os
 import re
 import sys
 import time
+import urllib.error
 import urllib.request
 import urllib.parse
 from dataclasses import dataclass
@@ -15,6 +16,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 import eligibility
 import job_identity
+from deadline_sources import LISTINGS, ListingError
 
 ROOT = Path(__file__).parent
 KST = ZoneInfo("Asia/Seoul")
@@ -88,10 +90,65 @@ def structured(items):
             if x.get("@type")=="JobPosting" or "JobPosting" in (x.get("@type") or []): yield x
             if "@graph" in x: yield from structured(x["@graph"])
 
+def ascii_url(url):
+    p=urllib.parse.urlsplit(url)
+    return urllib.parse.urlunsplit((p.scheme,p.netloc,urllib.parse.quote(p.path,safe="/%:@!$&'()*+,;=-._~"),urllib.parse.quote(p.query,safe="=&%:+;/?@,-._~"),""))
+
 def fetch(url, timeout=15):
+    url=ascii_url(url)
     req=urllib.request.Request(url,headers={"User-Agent":"CareerMonitor/1.0 (public job links; low frequency)","Accept":"text/html"})
     with urllib.request.urlopen(req,timeout=timeout) as r:
         h=HTML(); h.feed(r.read(7_000_000).decode(r.headers.get_content_charset() or "utf-8",errors="replace")); return h
+
+# 당근 stays on its HTML list: that works, and the API's other host would hide existing DB rows from the duplicate check.
+API_SOURCES={"네이버","네이버클라우드","카카오","라인플러스","쿠팡","우아한형제들","토스"}
+IT_ONLY={"카카오","우아한형제들"} # Their listing query already asks for technology roles only.
+
+def fetch_json(url, hosts, timeout=20):
+    req=urllib.request.Request(url,headers={"User-Agent":"CareerMonitor/1.0 (public job links; low frequency)","Accept":"application/json"})
+    with urllib.request.urlopen(req,timeout=timeout) as r:
+        if urllib.parse.urlsplit(r.geturl()).hostname not in hosts: raise ListingError("허용되지 않은 최종 주소")
+        data=r.read(30_000_001)
+    if len(data)>30_000_000: raise ListingError("응답 크기 초과")
+    return json.loads(data)
+
+def load_listing(company):
+    """(jobs, complete, error) from the employer's own public JSON listing."""
+    adapter,hosts,_,_=LISTINGS[company]
+    try: return (*adapter(lambda url: fetch_json(url,hosts),company),"")
+    except ListingError as e: return [],False,"목록 API "+str(e)
+    except urllib.error.HTTPError as e: return [],False,f"목록 API HTTP {e.code}"
+    except Exception as e: return [],False,"목록 API "+type(e).__name__
+
+def job_text(page,title):
+    """Text from the posting's title onward; "" when the page is only an application shell."""
+    description=next(structured(page.jsonld),{}).get("description")
+    if description: return str(description)
+    for i in reversed([i for i,x in enumerate(page.body) if norm(title) in norm(x)]):
+        text="\n".join(page.body[i:])
+        if len(norm(text))>=300: return text
+    return ""
+
+def render(url):
+    from playwright.sync_api import sync_playwright
+    with sync_playwright() as p:
+        exe=os.getenv("CHROMIUM_PATH")
+        with p.chromium.launch(headless=True,**({"executable_path":exe} if exe else {})) as b:
+            page=b.new_page(); response=page.goto(url,wait_until="domcontentloaded",timeout=25000)
+            if response and response.status>=400: raise RuntimeError("browser HTTP "+str(response.status))
+            page.wait_for_timeout(2000)
+            h=HTML(); h.feed(page.content()); return h
+
+def listed_page(src,job,browser):
+    """(detail page carrying the listing's facts, whether the posting text itself was read)."""
+    page=fetch(job["url"]); text=job_text(page,job["title"])
+    if not text and browser:
+        page=render(job["url"]); text=job_text(page,job["title"])
+    facts={k:v for k,v in job.items() if not k.startswith("_")}
+    page.jsonld=[{**facts,"@type":"JobPosting","description":text or facts["description"]}]
+    # The adapter already filtered by affiliate; classify() looks for the name in the text.
+    page.body.insert(0," ".join([src["company"],*LISTINGS[src["company"]][3]]))
+    return page,bool(text)
 
 def allowed(src,url):
     host=urllib.parse.urlsplit(url).hostname
@@ -190,13 +247,14 @@ class Sheet:
         for i,r in enumerate(cov,1):
             if r and r[0]==company:
                 # Preserve successful timestamp and unknown consecutive-failure count.
-                for col,val in {"B":stamp(),"D":status,"F":found,"G":details,"H":reason}.items():
+                success={"C":stamp(),"E":0} if status=="검색 성공" else {}
+                for col,val in {"B":stamp(),"D":status,"F":found,"G":details,"H":reason,**success}.items():
                     self.api.values().update(spreadsheetId=self.id,range=f"'{COVER}'!{col}{i}",valueInputOption="RAW",body={"values":[[val]]}).execute(num_retries=2)
                 check=self.read(COVER,f"A{i}:H{i}")[0]
                 if check[0]!=company or check[3]!=status or check[5]!=found: raise RuntimeError("coverage readback mismatch")
                 break
         else: raise RuntimeError("coverage source row missing")
-        self.append_verified(HISTORY,"A:I",[stamp(),"핵심 기업 채용 수집",company,status,reason,"미확인",found,details,f"Python 신규 저장·검증 {saved}건"])
+        self.append_verified(HISTORY,"A:I",[stamp(),"핵심 기업 채용 수집",company,status,reason,0 if status=="검색 성공" else "미확인",found,details,f"Python 신규 저장·검증 {saved}건"])
     def save(self,row):
         rows=self.read(DB,"A:S")
         kind=job_identity.verdict(rows[1:],row)
@@ -239,22 +297,35 @@ def browser_links(src,max_pages):
 
 def collect(src, args, sheet):
     errors=[]; found=0; details=0; saved=0; candidates=[]; review=[]; store_error=False
-    try: raw=fetch(src["url"]).links
-    except Exception as e: raw=[]; errors.append("HTTP "+str(e)[:180])
-    if args.browser:
-        try: raw+=browser_links(src,args.max_pages)
-        except Exception as e: errors.append("Browser "+str(e)[:180])
-    items=links(src,raw)
+    jobs=None; complete=False; unread=0
+    if src["company"] in API_SOURCES:
+        listed,complete,problem=load_listing(src["company"])
+        if problem: errors.append(problem) # Fall back to the page's own links below.
+        else: jobs={j["url"]:j for j in listed}
+    if jobs is None:
+        try: raw=fetch(src["url"]).links
+        except Exception as e: raw=[]; errors.append("HTTP "+str(e)[:180])
+        if args.browser:
+            try: raw+=browser_links(src,args.max_pages)
+            except Exception as e: errors.append("Browser "+str(e)[:180])
+        items=links(src,raw)
+    else:
+        items=[(url,norm(j["title"]+" "+j["_career"])) for url,j in jobs.items() if j["_entry"] is not False and j["jobStatus"]!="closed"]
+    total=len(items) if jobs is None else len(jobs)
     for url,title in items:
         if not screen(title):
             if TECH.search(title): review.append({"url":url,"label":title,"reason":"신입·고용형태 판단 보류"})
             continue
         try:
-            page=fetch(url); details+=1; row=classify(src,url,title,page)
+            page,read=listed_page(src,jobs[url],args.browser) if jobs is not None else (fetch(url),True)
+            details+=1; row=classify(src,url,title,page)
             job=next(structured(page.jsonld),{}) if row else {}
             text=job.get("description") or "\n".join(page.body)
             # English years of experience only from the posting itself, not from a whole page.
             limit,why=eligibility.strictest(eligibility.graduation_check(title,text),eligibility.experience_check(row[3],job.get("description"))) if row else ("","")
+            if row and not read:
+                unread+=1
+                if not limit: limit,why="검토","상세 본문 미확인"
             if limit:
                 review.append({"url":url,"label":title,"reason":why})
                 if sheet and limit=="검토":
@@ -275,11 +346,16 @@ def collect(src, args, sheet):
             errors.append("detail "+url+" "+str(e)[:150]); review.append({"url":url,"label":title,"reason":"상세/저장 오류"})
         if store_error: break
         time.sleep(.3)
-    status="부분 확인" if items else "접근 실패" if errors else "부분 확인"
-    reason=f"공식 상세 링크 {len(items)}개; 페이지/필터 전체범위 미검증; 잠정 후보 {found}건; "+ " | ".join(errors[:5])
-    result={"company":src["company"],"status":status,"detail_links":len(items),"found":found,"details":details,"saved":saved,"reason":reason,"store_error":store_error,"candidates":candidates,"review":review}
+    # No links from an HTML page means the list was not read, never that there are no jobs.
+    # Only a listing that declares its own total can prove an empty result.
+    if jobs is not None and complete and not errors and not unread: status="검색 성공"
+    else: status="부분 확인" if total or complete else "접근 실패"
+    if jobs is None: scope=f"공식 상세 링크 {total}개; "+("페이지/필터 전체범위 미검증" if total else "목록을 읽지 못함(공고 없음 아님)")
+    else: scope=f"공개 목록 API {total}건"+("(IT 직군)" if src["company"] in IT_ONLY else "")+("; 전 건 수신" if complete else "; 일부 페이지 누락")+(f"; 상세 본문 미확인 {unread}건" if unread else "")
+    reason=f"{scope}; 잠정 후보 {found}건; "+" | ".join(errors[:5])
+    result={"company":src["company"],"status":status,"detail_links":total,"found":found,"details":details,"saved":saved,"reason":reason,"store_error":store_error,"candidates":candidates,"review":review}
     if sheet:
-        try: sheet.record(src["company"],status,found if items else "미확인",details,reason,saved)
+        try: sheet.record(src["company"],status,found if total or complete else "미확인",details,reason,saved)
         except Exception as exc: raise RuntimeError("DB 이력 저장 오류: "+db_error(exc)) from None
     return result
 
@@ -321,6 +397,6 @@ def main():
         except Exception as e:
             r={"company":src["company"],"status":"실행 오류","reason":str(e)[:500]}
         results.append(r); Path(a.report).write_text(json.dumps(results if a.show_candidates else [public_result(x) for x in results],ensure_ascii=False,indent=2),encoding="utf-8")
-        print(r["company"],r["status"],"found",r.get("found","미확인"),"saved",r.get("saved","미확인"),flush=True)
+        print(r["company"],r["status"],"links",r.get("detail_links","미확인"),"details",r.get("details","미확인"),"found",r.get("found","미확인"),"saved",r.get("saved","미확인"),flush=True)
     return exit_code(results)
 if __name__=="__main__": sys.exit(main())
