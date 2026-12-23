@@ -216,6 +216,28 @@ class RepairTests(unittest.TestCase):
     def test_float_readback_and_date_text(self):
         self.assertTrue(close(46380.75,46380.750000001)); self.assertFalse(close(46380.75,46380.76)); self.assertFalse(close("",0))
         self.assertTrue(date_in_window("2026.12.24 18:00",NOW.date())); self.assertFalse(date_in_window("미공개",NOW.date()))
+    def test_mixed_employment_types_are_rechecked(self):
+        for kind in ("정규직/계약직 병기","정규직/계약직/인턴 병기(확정 미확인)","정규직(전환 평가기간 3개월 계약직)","신입 공채"):
+            self.assertEqual(due_kind(kind),(True,False),kind)
+        for kind in ("계약직","계약직 2년","무기계약직","정규직 어시스턴트","기간제 휴직대체"):
+            self.assertEqual(due_kind(kind),(False,False),kind)
+        for kind in ("","미확인"):
+            self.assertEqual(due_kind(kind),(True,True),kind)
+    def test_application_channel(self):
+        self.assertTrue(platform_only(page_of("<p>접수방법 사람인 입사지원 접수양식 사람인 이력서 양식 담당자 이메일 문의</p>")))
+        self.assertTrue(platform_only(page_of("<p>지원방법 잡코리아 즉시지원 지원양식 잡코리아 이력서</p>")))
+        self.assertFalse(platform_only(page_of("<p>접수방법 사람인 입사지원, 홈페이지 지원 담당자 x</p>")))
+        self.assertFalse(platform_only(page_of("<p>접수기간∙방법 마감일 2026.12.24</p>")))
+    def test_closed_board_posting_is_reported_not_written(self):
+        row=pad(["id","코레이즈홀딩스","1","서버 인프라 엔지니어(신입)"]);row[8]=46380.99931;row[10]="정규직/계약직/인턴 병기"
+        row[18]="https://m.saramin.co.kr/job-search/view?rec_idx=55656244"
+        html="<h1>[코레이즈] 서버 인프라 엔지니어(신입) 채용</h1><p>(주)코레이즈홀딩스 본 채용정보는 마감되었습니다. 마감일 2026.12.07(월) 19:26 접수방법 마감된 채용정보는 지원할 수 없습니다. 접수양식 사람인</p>"
+        class Fake:
+            def read(self,tab,range_): return [HEAD,row] if tab==DB else []
+        def revisit(r,browser=None,listings=None): return revisit_auxiliary(r,lambda url,hosts:(url,page_of(html)))
+        with patch("deadline_recheck.revisit_auxiliary",revisit), patch("deadline_recheck.source_search",lambda src,*a,**k:([],{"source":src["company"],"status":"검색 성공","reason":"","dated":0})):
+            stats=run(Fake(),NOW,listings=Listings(lambda url,hosts:{}))
+        self.assertEqual((stats["due"],stats["platform_closed"],stats["auxiliary_date_differences"],stats["platform_is_channel"],stats["unverified"],stats["patches"]),(1,1,1,0,1,0))
     def test_verdict(self):
         base=dict(complete=False,official_verified=0,auxiliary_verified=0,write_errors=0,due=9)
         self.assertEqual(verdict(base),3)

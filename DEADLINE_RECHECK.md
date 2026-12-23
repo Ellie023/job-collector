@@ -82,3 +82,8 @@ Never paste a key in a public PR or workflow log.
 - Failure reasons are counted (`official_failures`, `auxiliary_failures`) without employers or URLs.
 - Exit codes: 0 full, 1 fatal, 2 partial, 3 rows were due but none verified, or a write failed.
   The workflow shows 2 as a warning and fails on 1 and 3.
+- Mixed types such as `정규직/계약직 병기` are rechecked; contract-only rows are not.
+- `platform_is_channel`: the posting accepts applications only through the board
+  (`사람인 입사지원`, `잡코리아 즉시지원`), so no official posting is missing and the row is not
+  counted as unverified. `platform_closed`: the board says the posting is closed. Both are
+  reported and written to history only; the DB deadline and reception state stay untouched.

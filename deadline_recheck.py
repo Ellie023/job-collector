@@ -459,6 +459,30 @@ def normalized_title(value):
     value=re.sub(r"\s*\((?:SW|소프트웨어)\)","",value,flags=re.I)
     return re.sub(r"\s+","",value).casefold()
 
+CHANNEL=re.compile(r"(?:접수|지원)\s*방법\s*[:：]?\s*(.{1,60}?)(?=접수\s*양식|지원\s*양식|담당자|전형\s*절차|$)")
+
+def platform_only(page):
+    """True when the posting accepts applications only through the board itself.
+
+    Then no separate official posting exists and the board posting is the real channel.
+    Any other route (homepage, e-mail, visit ...) or an unreadable method gives False."""
+    routes=[m[1] for m in CHANNEL.finditer(norm(" ".join(page.body)))]
+    return (any(re.search(r"사람인\s*입사지원|잡코리아\s*즉시지원",r) for r in routes)
+            and not any(re.search(r"홈페이지|이메일|e-?mail|우편|방문|전화|팩스|URL",r,re.I) for r in routes))
+
+def posting_closed(page):
+    return "본 채용정보는 마감되었습니다" in norm(" ".join(page.body))
+
+def due_kind(kind):
+    """(recheck?, type unconfirmed?). '정규직/계약직 병기' is still a regular-hire candidate."""
+    kind=str(kind)
+    if "어시스턴트" in kind:
+        return False,False
+    if re.search(r"정규직|인턴|신입",kind):
+        return True,False
+    unclear=not kind.strip() or ("미확인" in kind and "계약직" not in kind)
+    return unclear,unclear
+
 def auxiliary_deadline(page,url,row):
     """Deadline on a board posting whose ID is already recorded in the row's history.
 
@@ -474,7 +498,7 @@ def auxiliary_deadline(page,url,row):
     parsed=(parse_deadline(job.get("validThrough")) if job else None) or parse_deadline(labeled_date(page,kst=True))
     if not parsed:
         raise AuditError("마감일 표기 없음")
-    return parsed,same_title
+    return parsed,same_title,platform_only(page),posting_closed(page)
 
 # Explicitly bounded detail adapters. Title format is platform-specific; all
 # required employment/location labels must be present before a new row is proposed.
@@ -538,7 +562,7 @@ def listed(job_list,row,hosts):
     return matches[0] if len(matches)==1 else None
 
 def revisit_auxiliary(row,fetch=fetch_page,browser=None,listings=None):
-    """Return (attempts, [(platform, parsed deadline, same title)], [failure reason])."""
+    """Return (attempts, [(platform, deadline, same title, sole channel, closed)], [failure reason])."""
     confirmed=[]
     failures=[]
     links=auxiliary_urls(row)
@@ -551,21 +575,21 @@ def revisit_auxiliary(row,fetch=fetch_page,browser=None,listings=None):
                 parsed=parse_deadline(job["validThrough"]) if job else None
                 if not parsed:
                     raise AuditError(error or "목록에 없음 또는 상시")
-                confirmed.append((name,parsed,normalized_title(job["title"])==normalized_title(str(row[3]))))
+                confirmed.append((name,parsed,normalized_title(job["title"])==normalized_title(str(row[3])),False,False))
                 continue
             final,page=fetch(detail_url(name,url),allowed)
             if not authorized(final,allowed) or platform_identity(name,final)!=platform_identity(name,url):
                 raise AuditError("공고 번호 불일치")
             try:
-                parsed,same_title=auxiliary_deadline(page,final,row)
+                evidence=auxiliary_deadline(page,final,row)
             except AuditError:
                 if not (browser and browser.enabled):
                     raise
                 final,page=browser.render(final,allowed)
                 if platform_identity(name,final)!=platform_identity(name,url):
                     raise AuditError("렌더링 후 공고 번호 불일치")
-                parsed,same_title=auxiliary_deadline(page,final,row)
-            confirmed.append((name,parsed,same_title))
+                evidence=auxiliary_deadline(page,final,row)
+            confirmed.append((name,*evidence))
         except Exception as exc:
             failures.append(name+": "+reason(exc))
     return len(links),confirmed,failures
@@ -739,17 +763,13 @@ def run(sheet,current,write=False,limit=8,browser=None,listings=None):
             for key in company_names(alias):
                 registry.setdefault(key,s)
     stats_official_registry=len(core)+len(extra)
-    stats={"db_rows":len(rows)-1,"official_registry":stats_official_registry,"due":0,"due_type_unconfirmed":0,"official_verified":0,"auxiliary_attempts":0,"auxiliary_verified":0,"auxiliary_date_differences":0,"auxiliary_title_differences":0,"patches":0,"patches_verified":0,"unverified":0,"official_failures":Counter(),"auxiliary_failures":Counter(),"new_candidates":0,"review_only":0,"saved":0,"duplicates":0,"write_errors":0,"sources":[]}
+    stats={"db_rows":len(rows)-1,"official_registry":stats_official_registry,"due":0,"due_type_unconfirmed":0,"official_verified":0,"auxiliary_attempts":0,"auxiliary_verified":0,"auxiliary_date_differences":0,"auxiliary_title_differences":0,"platform_is_channel":0,"platform_closed":0,"patches":0,"patches_verified":0,"unverified":0,"official_failures":Counter(),"auxiliary_failures":Counter(),"new_candidates":0,"review_only":0,"saved":0,"duplicates":0,"write_errors":0,"sources":[]}
     for number,raw in enumerate(rows[1:],2):
         row=pad(raw)
-        kind=str(row[10])
-        if not date_in_window(row[8],current.date()) or not row[0] or re.search(r"계약직|어시스턴트",kind):
+        wanted,unclear=due_kind(row[10])
+        if not wanted or not row[0] or not date_in_window(row[8],current.date()):
             continue
-        # Collectors store "미확인" when the type is unclear; those deadlines still matter.
-        if not re.search(r"정규직|인턴|신입",kind):
-            if kind.strip() and "미확인" not in kind:
-                continue
-            stats["due_type_unconfirmed"]+=1
+        stats["due_type_unconfirmed"]+=unclear
         stats["due"]+=1
         src=next((registry[k] for k in sorted(company_names(row[1])) if k in registry),None)
         try:
@@ -766,20 +786,26 @@ def run(sheet,current,write=False,limit=8,browser=None,listings=None):
                 except Exception:
                     stats["write_errors"]+=1
         except Exception as exc:
-            stats["unverified"]+=1
-            stats["official_failures"][reason(exc)]+=1
             attempted,confirmed,failures=revisit_auxiliary(row,browser=browser,listings=listings)
+            # The board is the employer's only application channel: nothing official is missing.
+            sole=any(c[3] for c in confirmed)
+            closed=any(c[4] for c in confirmed)
+            stats["platform_is_channel"]+=sole
+            stats["platform_closed"]+=closed
+            stats["unverified"]+=not sole
+            if not sole:
+                stats["official_failures"][reason(exc)]+=1
             stats["auxiliary_failures"].update(failures or ([] if confirmed else ["저장된 플랫폼 상세 링크 없음"]))
-            stats["auxiliary_title_differences"]+=any(not same_title for _,_,same_title in confirmed)
+            stats["auxiliary_title_differences"]+=any(not c[2] for c in confirmed)
             stats["auxiliary_attempts"]+=attempted
             stats["auxiliary_verified"]+=bool(confirmed)
             # Auxiliary evidence never overwrites official date or reception state.
             old_day=int(row[8]) if isinstance(row[8],(int,float)) else None
-            differences=[(source,parsed) for source,parsed,_ in confirmed if old_day is not None and int(parsed[0])!=old_day]
+            differences=[(source,parsed) for source,parsed,*_ in confirmed if old_day is not None and int(parsed[0])!=old_day]
             stats["auxiliary_date_differences"]+=bool(differences)
             if write and confirmed:
                 try:
-                    values=", ".join(f"{name}: {(EPOCH+dt.timedelta(days=parsed[0])).date().isoformat()}{'' if same_title else ' (제목 표기 다름)'}" for name,parsed,same_title in confirmed)
+                    values=", ".join(f"{name}: {(EPOCH+dt.timedelta(days=parsed[0])).date().isoformat()}{'' if same_title else ' (제목 표기 다름)'}{' (플랫폼이 유일 접수처)' if only else ''}{' (공고 마감됨)' if shut else ''}" for name,parsed,same_title,only,shut in confirmed)
                     sheet.append_verified(HISTORY,"A:I",[current.strftime("%Y-%m-%d %H:%M:%S"),TASK,"보조 출처 재점검",
                         "부분 확인","공식 날짜/접수 상태 미확인","미확인",1,len(confirmed),
                         f"{row[0]} | {values}; 공식 검증 전 DB 상태 유지"])
