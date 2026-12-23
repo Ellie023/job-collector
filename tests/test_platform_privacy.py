@@ -62,11 +62,11 @@ class RecoveryPrivacyTests(unittest.TestCase):
     def test_no_key_no_sheet_initialization(self):
         argv=["x","--source","원티드","--write","--report",str(self.report),"--recovery-out",str(self.path)]
         for value in ("","invalid"):
-            with patch.dict(os.environ,{"REPORT_ENCRYPTION_KEY":value}),patch.object(sys,"argv",argv),patch.object(pc,"PlatformSheet") as sheet:
+            with patch.dict(os.environ,{"REPORT_ENCRYPTION_KEY":value}),patch.object(sys,"argv",argv),patch.object(pc,"PAUSED",{}),patch.object(pc,"PlatformSheet") as sheet:
                 self.assertEqual(pc.main(),3);sheet.assert_not_called();self.assertFalse(self.path.exists())
     def test_dry_run_without_key_no_artifact(self):
         argv=["x","--source","원티드","--report",str(self.report),"--recovery-out",str(self.path)]
-        with patch.dict(os.environ,{"REPORT_ENCRYPTION_KEY":""}),patch.object(sys,"argv",argv),patch.object(pc,"PlatformSheet") as sheet,patch.object(pc,"run_source",side_effect=lambda s,a,sh,r,*_:r.update(self.record,write_enabled=False)):
+        with patch.dict(os.environ,{"REPORT_ENCRYPTION_KEY":""}),patch.object(sys,"argv",argv),patch.object(pc,"PAUSED",{}),patch.object(pc,"PlatformSheet") as sheet,patch.object(pc,"run_source",side_effect=lambda s,a,sh,r,*_:r.update(self.record,write_enabled=False)):
             self.assertEqual(pc.main(),2);sheet.assert_not_called();self.assertFalse(self.path.exists())
     def test_recovery_passed_to_collector(self):
         key=Fernet.generate_key()
@@ -76,7 +76,7 @@ class RecoveryPrivacyTests(unittest.TestCase):
             def runner(s,a,sh,r,checkpoint,pending,seen):
                 self.assertEqual(pending,[self.row]);self.assertEqual(seen,self.record["seen"])
                 r.update(self.record);checkpoint()
-            with patch.object(sys,"argv",argv),patch.object(pc,"PlatformSheet") as sheet,patch.object(pc,"run_source",side_effect=runner):
+            with patch.object(sys,"argv",argv),patch.object(pc,"PAUSED",{}),patch.object(pc,"PlatformSheet") as sheet,patch.object(pc,"run_source",side_effect=runner):
                 sheet.return_value.verify_candidates.return_value=[]
                 self.assertEqual(pc.main(),2)
     def test_summary_counts_only(self):

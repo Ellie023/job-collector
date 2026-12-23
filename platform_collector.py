@@ -8,7 +8,8 @@ from urllib.error import HTTPError
 from collector import Parser, HTML, Sheet, HEAD, DB, COVER, HISTORY, TECH, JUNIOR, FRONT, norm, structured, now, stamp, deadline_serial, db_error as core_db_error, browser_links
 import eligibility
 import job_identity
-from platform_sources import sources, TECH_WORDS
+import rocketpunch_api
+from platform_sources import sources, is_paused, PAUSED, TECH_WORDS
 from platform_api import discover_api
 from platform_report import UNREACHED, ReportError, load_key, write_recovery, read_recovery
 TASK="플랫폼 및 공공 IT 채용 수집"
@@ -83,6 +84,7 @@ def open_with_retry(req,timeout):
         time.sleep(3)
         return urlopen(req,timeout=timeout)
 def fetch_page(url, timeout=18):
+    if is_paused(url):raise RuntimeError("직접 요청 중지 출처")
     req=Request(url, headers={"User-Agent":"CareerMonitor/1.0 (personal job search; low frequency)","Accept":"text/html"})
     with open_with_retry(req,timeout) as r:
         if r.getcode() != 200: raise RuntimeError("HTTP "+str(r.getcode()))
@@ -97,6 +99,9 @@ def fetch_page(url, timeout=18):
         if BLOCKED.search(norm(" ".join(p.body))[:1000]): raise RuntimeError("access blocked")
         p.final_url=r.geturl()
         return p,text
+def fetch_detail(src,url):
+    if src["key"]!="rocketpunch":return fetch_page(url)
+    text=rocketpunch_api.detail_html(url);p=Page();p.feed(text);return p,text
 def source_number(key,url):
     p=urlsplit(url);q=parse_qs(p.query)
     param={"saramin":"rec_idx","alio":"idx","work24":"wantedAuthNo","incruit":"job","kead":"bbsCnId"}.get(key)
@@ -270,6 +275,8 @@ def classify_detail(src,url,label,page):
     if CLOSED.search(evidence) or CLOSED.search(body[max(0,body.find(title)):max(0,body.find(title))+350]):return None,"마감 표시"
     if not (TECH.search(title) or TECH_EXTRA.search(title) or (key=="kead" and (TECH.search(jd) or TECH_EXTRA.search(jd)))):return None,"기술 직무 근거 부족"
     if FRONT.search(title) and not re.search(r"백엔드|backend|풀스택|full.?stack",title,re.I):return None,"프론트 전용"
+    # This API has no workplace field, so a posting that does not name one needs a person.
+    unplaced="근무지 미공개: 원문 확인 필요" if key=="rocketpunch" and not loc else ""
     if NO_TECH.search(title) and not (STRONG.search(title+" "+jd) or TECH_EXTRA.search(title)):return None,"비기술 업무"
     if DEGREE.search(title) or DEGREE.search(qual):return None,"석박사 필수 또는 자격 재검토"
     if experience_conflict(title+" "+qual):return None,"경력 필수 또는 상충"
@@ -292,7 +299,7 @@ def classify_detail(src,url,label,page):
     if not number: number=hashlib.sha256(url.encode()).hexdigest()[:16]
     fit="상" if STRONG.search(title+" "+jd) else "중"
     # Platform posting dates are not employer official dates.
-    return [key+"-"+number,company,number,title,url if src["official"] else "미확인",now().date().isoformat(),posted if src["official"] else "","",deadline,"미확인",kind or "미확인",qual[:650] or "신입 허용 근거 확인; 세부 자격 미확인",loc or "미확인",jd[:850] or title,fit,"미확인",disabled,"외부/공식 상세 확인; 잠정 적합도; 실제 접수 미확인; "+note,"Python "+src["name"]+"; "+url+(" ; 플랫폼 게시일 "+posted if posted and not src["official"] else "")],doubt
+    return [key+"-"+number,company,number,title,url if src["official"] else "미확인",now().date().isoformat(),posted if src["official"] else "","",deadline,"미확인",kind or "미확인",qual[:650] or "신입 허용 근거 확인; 세부 자격 미확인",loc or "미확인",jd[:850] or title,fit,"미확인",disabled,"외부/공식 상세 확인; 잠정 적합도; 실제 접수 미확인; "+note,"Python "+src["name"]+"; "+url+(" ; 플랫폼 게시일 "+posted if posted and not src["official"] else "")],doubt or unplaced
 
 @lru_cache(maxsize=1)
 def identity_sources():return sources()
@@ -386,6 +393,9 @@ def company_source(src,url):
 BLOCK_CODES=(401,403,429,503)
 def is_blocked(exc):
     return isinstance(exc,HTTPError) and exc.code in BLOCK_CODES or str(exc)=="access blocked"
+def source_error(exc):
+    """Log-safe text; the API adapter explains its own failures."""
+    return str(exc) if isinstance(exc,rocketpunch_api.RocketpunchError) else db_error(exc)
 def is_transient(exc):
     """Network trouble says nothing about the posting; 404/410 does."""
     return is_blocked(exc) or isinstance(exc,OSError) and getattr(exc,"code",None) not in (404,410)
@@ -437,12 +447,12 @@ def discover(src,args):
             if is_blocked(e):blocked.add(urlsplit(listing).hostname)
         time.sleep(.35)
     # Search provider is complementary and never treated as official complete coverage.
-    if os.getenv("BRAVE_SEARCH_API_KEY"):
+    if src["key"]!="rocketpunch" and os.getenv("BRAVE_SEARCH_API_KEY"):
         for word in TECH_WORDS[:args.max_queries]:
             try:found.update(search_api(src,word))
             except Exception as e:
                 errors.append("검색 API "+db_error(e));break
-    elif not found and not success:errors.append("허가된 대체 검색 API 미설정")
+    elif not found and not success and src["key"]!="rocketpunch":errors.append("허가된 대체 검색 API 미설정")
     # Prioritize titles with technical or disability signals, while retaining bounded other titles.
     return sorted(found.items(),key=lambda x:(not bool(TECH.search(x[1]) or TECH_EXTRA.search(x[1])),not bool(JUNIOR_EVIDENCE.search(x[1])))),errors,attempts,success
 def atomic_report(path,results):
@@ -478,7 +488,7 @@ def run_source(src,args,sheet,result,checkpoint,recovery,seen=None):
         actual=company_source(src,url) if src["key"]=="company" else src
         if not actual:return None,True
         try:
-            page,_=fetch_page(url)
+            page,_=fetch_detail(actual,url)
             if urlsplit(getattr(page,"final_url",url)).hostname not in actual["hosts"]:
                 raise RuntimeError("unexpected redirect")
             result["details"]+=1
@@ -502,7 +512,7 @@ def run_source(src,args,sheet,result,checkpoint,recovery,seen=None):
             return row,True
         except ReportError:raise
         except Exception as e:
-            result["review"].append({"url":url,"reason":"상세 접근/파싱 오류 "+db_error(e)});result["errors"].append("상세 "+db_error(e))
+            result["review"].append({"url":url,"reason":"상세 접근/파싱 오류 "+source_error(e)});result["errors"].append("상세 "+source_error(e))
             if is_blocked(e):blocked.add(urlsplit(url).hostname)
             gone=isinstance(e,HTTPError) and e.code in (404,410)
             if not is_transient(e):result["seen"][url]=stamp()
@@ -548,7 +558,8 @@ def run_source(src,args,sheet,result,checkpoint,recovery,seen=None):
     result["errors"]+=errs
     # Search results lack reliable deadlines on many sites. Store each confirmed candidate immediately.
     skipped=0
-    for url,label in items[:args.max_details]:
+    cap=min(args.max_details,src.get("max_details",args.max_details))
+    for url,label in items[:cap]:
         if sheet and any("DB 쓰기/재조회 오류" in x for x in result["errors"]):
             result["review"].append({"url":url,"reason":"이전 저장 불확실로 상세 미실행"});continue
         if urlsplit(url).hostname in blocked:
@@ -562,7 +573,7 @@ def run_source(src,args,sheet,result,checkpoint,recovery,seen=None):
     if not links_total and errs and not success:
         result["status"]="접근 실패" if any("HTTP" in e or "URLError" in e for e in errs) else "목록 미확인"
     if (result["pending"] or result.get("store_error")) and sheet:result["status"]="저장 미완료"
-    reason=f"목록 {success}/{attempts}; 상세 링크 {links_total} (기존 {result['known_skipped']} 제외); 상한 {args.max_details}; 전체 필터/마감순 미검증; 신규 후보 {result['found']}; 복구 {result['recovered']}; "+" | ".join(result["errors"][:5])
+    reason=f"목록 {success}/{attempts}; 상세 링크 {links_total} (기존 {result['known_skipped']} 제외); 상한 {cap}; 전체 필터/마감순 미검증; 신규 후보 {result['found']}; 복구 {result['recovered']}; "+" | ".join(result["errors"][:5])
     result["reason"]=reason
     if sheet:
         try:
@@ -586,7 +597,8 @@ def main():
     p.add_argument("--recovery-out",type=Path,default=Path("platform-recovery.enc"))
     p.add_argument("--report",default="platform-report.json")
     a=p.parse_args()
-    ss=[s for s in sources() if not a.source or s["name"] in a.source]
+    if set(a.source or ())&set(PAUSED):p.error("paused --source: "+"; ".join(f"{n} ({PAUSED[n]})" for n in a.source if n in PAUSED))
+    ss=[s for s in sources() if s["name"] not in PAUSED and (not a.source or s["name"] in a.source)]
     if not ss or (a.source and len(ss)!=len(set(a.source))):p.error("unknown --source")
     if a.detail_url and len(ss)!=1:p.error("--detail-url requires exactly one source")
     if a.max_queries<1 or a.max_details<1 or a.max_pages<1:p.error("positive bounds required")

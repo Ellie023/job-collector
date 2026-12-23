@@ -278,7 +278,7 @@ class RepairTests(unittest.TestCase):
                 def append_verified(self,*a): pass
                 def save(self,r): saved.append(r); return True
                 def note_review(self,r,why): noted.append(why)
-            def search(src,*a,**k): return ([(link,job(text))] if src["company"]=="원티드" else []),{"source":src["company"],"status":"검색 성공","reason":"","dated":0}
+            def search(src,*a,**k): return ([(link,job(text))] if src["company"]=="잡코리아" else []),{"source":src["company"],"status":"검색 성공","reason":"","dated":0}
             with patch("deadline_recheck.source_search",search): stats=run(Fake(),NOW,write=True,listings=Listings(lambda url,hosts:{}))
             self.assertEqual(stats["write_errors"],0)
             return len(saved),noted

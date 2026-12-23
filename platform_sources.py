@@ -19,6 +19,15 @@ SARAMIN_HOST=["www.saramin.co.kr","m.saramin.co.kr","saramin.co.kr"]
 JK_HOST=["www.jobkorea.co.kr","m.jobkorea.co.kr","jobkorea.co.kr"]
 JAS_HOST=["jasoseol.com","secure.jasoseol.com"]
 WANTED_HOST=["www.wanted.co.kr","recruit.wanted.co.kr"]
+# Not requested any more: both refuse our requests (HTTP 403). Wanted's terms also require
+# permission for automated collection and its robots.txt disallows /search. The entries stay
+# in sources() so that stored postings keep their identity and matrix numbers do not shift.
+PAUSED={"원티드":"사이트가 직접 수집을 거부함","자소설닷컴":"사이트가 직접 수집을 거부함"}
+PAUSED_HOSTS=("wanted.co.kr","jasoseol.com")
+def is_paused(url):
+    from urllib.parse import urlsplit
+    host=(urlsplit(url).hostname or "").lower()
+    return any(host==h or host.endswith("."+h) for h in PAUSED_HOSTS)
 IT_GROUPS="94,160,161,172,173,174,162,175,176,177,178,163,179,180,181,182,164,165,166,167,168,169,170,171"
 def sources():
     base=[
@@ -39,4 +48,6 @@ def sources():
         item["hosts"]=[urlsplit(item["url"]).hostname,*item.get("hosts",[])]
     base.append(make("기업 공식 페이지(장애인 IT)","company",[x["url"] for x in core],"",list(dict.fromkeys(h for x in core for h in x["hosts"])),disability=True,official=True))
     base[-1]["companies"]=core
+    base.append(make("로켓펀치","rocketpunch",[],r"/jobs/\d+",["www.rocketpunch.com","rocketpunch.com"]))
+    base[-1]["max_details"]=10 # API budget: see rocketpunch_api.py
     return base

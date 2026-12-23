@@ -19,6 +19,7 @@ from collector import (Parser, DB, COVER, HISTORY, HEAD, KST, HTML, ROOT, Sheet,
 import eligibility
 import job_identity
 from deadline_sources import LISTINGS, ListingError
+from platform_sources import PAUSED, is_paused
 
 EPOCH = dt.datetime(1899, 12, 30)
 TASK = "IT 채용 마감 재점검"
@@ -132,6 +133,8 @@ def open_url(opener, request, timeout):
         return opener.open(request, timeout=timeout)
 
 def fetch_page(url, allowed):
+    if is_paused(url):
+        raise AuditError("직접 요청 중지 출처")
     if not authorized(url, allowed):
         raise AuditError("허용되지 않은 호스트")
     opener = req.build_opener(Redirect(allowed))
@@ -185,6 +188,8 @@ class BrowserFallback:
         self.attempts=0
         self.success=0
     def render(self,url,allowed):
+        if is_paused(url):
+            raise AuditError("직접 요청 중지 출처")
         if not self.enabled or not authorized(url,allowed):
             raise AuditError("렌더링 비활성")
         self.attempts+=1
@@ -851,7 +856,7 @@ def run(sheet,current,write=False,limit=8,browser=None,listings=None):
                         f"{row[0]} | {values}; 공식 검증 전 DB 상태 유지"])
                 except Exception:
                     stats["write_errors"]+=1
-    sources=[(dict(company=n,url=url,detail=p),True) for n,url,p in PLATFORMS]
+    sources=[(dict(company=n,url=url,detail=p),True) for n,url,p in PLATFORMS if n not in PAUSED]
     sources.extend((s,False) for s in core if s["company"] not in done)
     due_companies={pad(raw)[1] for raw in rows[1:] if date_in_window(pad(raw)[8],current.date())}
     sources.extend((s,False) for s in extra if any(a in due_companies for a in [s["company"],*s.get("aliases",[])]) and s["company"] not in done)

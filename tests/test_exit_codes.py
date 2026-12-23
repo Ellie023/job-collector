@@ -55,7 +55,7 @@ class Core(unittest.TestCase):
 class Platform(unittest.TestCase):
     def run_main(self, *argv, **patches):
         with tempfile.TemporaryDirectory() as t, patch("sys.argv", ["x", "--report", t+"/r.json", *argv]), patch("builtins.print"), \
-             patch("platform_collector.time.sleep"), patch.multiple(platform_collector, **patches):
+             patch("platform_collector.time.sleep"), patch.multiple(platform_collector, **{"PAUSED": {}, **patches}):
             return platform_collector.main()
     def test_failed_review_note_is_a_db_error(self):
         page = posting(description="신입 백엔드 서버 개발<br>2026년 8월 졸업자"); page.final_url = URL
