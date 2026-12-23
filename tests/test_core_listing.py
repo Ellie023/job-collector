@@ -69,6 +69,21 @@ class CoreListing(unittest.TestCase):
             self.assertIn("비기술 제외 1건", r["reason"])
             sheet.save.assert_not_called(); sheet.hold.assert_not_called()
 
+    def test_business_titles(self):
+        for title in ("[NAVER CLOUD] 금융 클라우드 사업기획 및 B2B 마케팅 지원 (체험형 인턴)", "클라우드 영업 신입", "AI 사업 개발 인턴",
+                      "Cloud Sales Intern", "데이터 마케팅 운영 인턴", "Cloud Business Development Intern"):
+            self.assertTrue(c.business_only(title), title)
+        for title in ("[NAVER CLOUD] AX·Cloud 프로젝트 운영 혁신 (체험형 인턴)", "[NAVER CLOUD] AI Factory(MLOps) 플랫폼 서비스 기획 (체험형 인턴)",
+                      "마케팅 플랫폼 백엔드 개발자 신입", "Sales Engineer (Junior)", "세일즈 엔지니어 신입", "마케팅 데이터 분석 인턴",
+                      "영업 시스템 개발 신입", "Marketing Data Engineer Intern", "[쿠팡로지스틱스서비스] 물류 데이터 분석 담당자 (신입 가능)"):
+            self.assertFalse(c.business_only(title), title)
+
+    def test_business_job_is_counted_not_stored(self):
+        title = "금융 클라우드 사업기획 및 B2B 마케팅 지원"; sheet = Mock()
+        r = self.run_source([job(title=title, kind="인턴")], detail=f"<h1>{title}</h1><p>{BODY}</p>", sheet=sheet)
+        self.assertEqual((r["found"], r["nontech"]), (0, 1))
+        sheet.save.assert_not_called(); sheet.hold.assert_not_called()
+
     def test_technical_assistant_is_kept(self):
         r = self.run_source([job(title="백엔드 개발자 어시스턴트", career="", kind="계약직")], detail=f"<h1>백엔드 개발자 어시스턴트</h1><p>{BODY}</p>")
         self.assertEqual((r["found"], r["nontech"]), (1, 0))
