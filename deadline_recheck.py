@@ -697,12 +697,15 @@ def source_search(src, current, platform=False, key="", limit=8, fetch=fetch_pag
                 errors.append("상세 구조/동일성 미확인")
                 continue
             if date_in_window(job.get("validThrough"),current.date()):
-                results.append((link,job))
+                results.append((link,dict(job,_size=eligibility.company_size(norm(" ".join(page.body)))) if platform else job))
         except Exception as exc:
             errors.append("상세 "+reason(exc))
     return results, {"source":name,"status":"부분 확인" if links or (raw and not errors) else "접근 실패" if not raw and errors else "부분 확인",
                      "links":len(links),"checked":min(len(links),limit),"dated":len(results),
                      "reason":"; ".join(dict.fromkeys(errors)) or "제한 목록/상세 샘플; 전수 아님"}
+
+def region_doubt(places, company, job):
+    return eligibility.region_check("; ".join(places),company,job.get("_size",""))
 
 def candidate(src, link, job, current, platform):
     if job.get("_entry") is False:
@@ -716,7 +719,8 @@ def candidate(src, link, job, current, platform):
         return None
     if eligibility.check(title,job.get("description"))[0]=="제외":
         return None
-    kind = "인턴" if re.search(r"인턴|\bintern(?:ship)?\b",title+" "+str(job.get("employmentType","")),re.I) else "정규직" if "정규직" in scope else None
+    declared_kind = eligibility.employment_kind(job.get("employmentType"), title, job.get("description"))
+    kind = "인턴" if re.search(r"인턴|\bintern(?:ship)?\b",title+" "+str(job.get("employmentType","")),re.I) else "정규직" if declared_kind!="계약직" and ("정규직" in scope or declared_kind=="정규직") else None
     if not kind:
         return None
     company = job.get("hiringOrganization",{})
@@ -726,18 +730,8 @@ def candidate(src, link, job, current, platform):
     # Shared official portals must prove employer identity via independently configured aliases.
     if not platform and norm(company).casefold() != norm(src["company"]).casefold():
         return None
-    loc = job.get("jobLocation",[])
-    loc = [loc] if isinstance(loc,dict) else loc
-    locations=[]
-    for item in loc if isinstance(loc,list) else []:
-        a = item.get("address",{}) if isinstance(item,dict) else {}
-        if not isinstance(a,dict):
-            continue
-        country = str(a.get("addressCountry","")).upper()
-        locality = norm(str(a.get("addressRegion",""))+" "+str(a.get("addressLocality","")))
-        if country in {"KR","KOR","KOREA","SOUTH KOREA","REPUBLIC OF KOREA","대한민국","한국"} and locality:
-            locations.append(locality)
-    if not locations or (platform and not re.search(r"서울|경기|인천|Seoul|Gyeonggi|Incheon", " ".join(locations), re.I)):
+    locations = eligibility.job_places(job)
+    if not locations or (platform and region_doubt(locations,company,job)[0]=="제외"):
         return None
     parsed,state,note=evidence(job,current,not platform)
     if not parsed or state=="마감됨":
@@ -871,6 +865,8 @@ def run(sheet,current,write=False,limit=8,browser=None,listings=None):
                     continue  # qualifications/JD not complete enough to save
                 row=candidate(src,link,job,current,platform)
                 doubt=eligibility.check(job.get("title"),job.get("description"))[1] if row else ""
+                if row and platform:
+                    doubt=doubt or region_doubt([row[12]],row[1],job)[1]
                 if doubt:
                     if known(rows[1:],row,current.date())=="duplicate":
                         stats["duplicates"]+=1

@@ -1,6 +1,6 @@
 import unittest
 import datetime as dt
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from deadline_recheck import *
 import deadline_sources as ds
 
@@ -267,6 +267,44 @@ class RepairTests(unittest.TestCase):
         self.assertEqual((stats["platform_closed"],stats["auxiliary_date_differences"],stats["patches"],stats["write_errors"]),(1,0,0,0))
         self.assertEqual({t for t,_ in history},{HISTORY})
         self.assertTrue(any("날짜 표기 없음 (공고 마감됨)" in r[8] for _,r in history))
+    def test_region_and_employment_type_of_platform_candidates(self):
+        link="https://www.wanted.co.kr/wd/1"
+        def outcome(company="A사",region="대전",size="",**extra):
+            job={"title":"Backend Engineer, New Grad","description":"Java","employmentType":"FULL_TIME","hiringOrganization":{"name":company},
+                 "jobLocation":{"address":{"addressCountry":"KR","addressRegion":region}},"validThrough":"2026-12-24","_size":size,**extra}
+            sheet=Mock(); sheet.read.side_effect=lambda tab,rng:[HEAD] if tab==DB else []; sheet.save.return_value=True
+            def search(src,*a,**k): return ([(link,job)] if src["company"]=="원티드" else []),{"source":src["company"],"status":"검색 성공","reason":"","dated":0}
+            with patch("deadline_recheck.source_search",search): stats=run(sheet,NOW,write=True,listings=Listings(lambda url,hosts:{}))
+            self.assertEqual(stats["write_errors"],0)
+            return sheet.save.call_count,sheet.note_review.call_count
+        self.assertEqual(outcome(region="서울"),(1,0))
+        self.assertEqual(outcome(size="large"),(1,0))
+        self.assertEqual(outcome(company="현대오토에버"),(1,0))
+        self.assertEqual(outcome(),(0,1))
+        self.assertEqual(outcome(size="small"),(0,0))
+        self.assertEqual(outcome(region="서울",employmentType="CONTRACTOR"),(0,0))
+        self.assertEqual(outcome(region="부산 서구 송도",size="small"),(0,0))
+        for text in ("This is a 12-month fixed-term position.", "This is a temporary role.",
+                     "Employment is for a fixed term of 12 months.", "Employment period: 12 months.", "계약기간: 1년"):
+            self.assertEqual(outcome(region="서울",description="Java. "+text),(0,0),text)
+        self.assertEqual(outcome(region="서울",description="Required Qualifications\nExperience: 3 years of backend development"),(0,1))
+        self.assertEqual(outcome(region="서울",description="Preferred Qualifications\nExperience: 3 years of backend development"),(1,0))
+    def test_company_intro_and_new_grad_conflict_are_not_lost(self):
+        link="https://www.wanted.co.kr/wd/1"
+        for desc,saved,held,review_only in (
+            ("신입 지원 가능 정규직\nRequired Qualifications\nJava\nAbout the company\nOur team has 10 years of experience building systems.",1,0,0),
+            ("신입 지원 가능 정규직\nRequired Qualifications\nExperience: 3 years of backend development",0,1,0),
+            ("신입 지원 가능\nEmployment period: 12 months.",0,0,1),
+        ):
+            with self.subTest(desc=desc):
+                job={"title":"백엔드 엔지니어","description":desc,"employmentType":"FULL_TIME","hiringOrganization":{"name":"테스트기업"},
+                     "jobLocation":{"address":{"addressCountry":"KR","addressRegion":"서울"}},"validThrough":"2026-12-24"}
+                sheet=Mock(); sheet.read.side_effect=lambda tab,rng:[HEAD] if tab==DB else []; sheet.save.return_value=True
+                def search(src,*a,**k): return ([(link,job)] if src["company"]=="원티드" else []),{"source":src["company"],"status":"검색 성공","reason":"","dated":0}
+                with patch("deadline_recheck.source_search",search): stats=run(sheet,NOW,write=True,listings=Listings(lambda url,hosts:{}))
+                self.assertEqual((sheet.save.call_count,sheet.note_review.call_count,stats["review_only"]),(saved,held,review_only))
+                self.assertEqual(stats["write_errors"],0)
+
     def test_ineligible_and_doubtful_candidates_are_not_saved(self):
         link="https://www.wanted.co.kr/wd/1"
         def job(text): return {"title":"백엔드 개발자","description":text,"hiringOrganization":{"name":"A사"},"jobLocation":{"address":{"addressCountry":"KR","addressRegion":"서울"}},"validThrough":"2026-12-24"}

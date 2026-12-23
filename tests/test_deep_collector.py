@@ -30,7 +30,10 @@ class DeepTests(unittest.TestCase):
         self.assertIsNone(d.row_for(p,"https://linkareer.com/activity/1","백엔드 개발 인턴","",company="당근",**kw)[0])
         row,_=d.row_for(p,"https://linkareer.com/activity/1","백엔드 개발 인턴","서버",company="새회사",**kw)
         self.assertEqual(row[4],""); self.assertIn("linkareer.com",row[18])
-        self.assertIsNone(d.row_for(p,"https://linkareer.com/activity/2","백엔드 개발 인턴","서버",company="새회사",location="부산")[0])
+        # Outside the capital area: small employers are dropped, unknown sizes wait for review.
+        self.assertIsNone(d.row_for(p,"https://linkareer.com/activity/2","백엔드 개발 인턴","서버\n기업규모: 중소기업",company="새회사",location="부산")[0])
+        for size,held in (("",True),("기업규모: 중견기업",False)):
+            self.assertEqual(bool(d.region_check(p,"새회사","부산",size)[0]),held)
     def test_webtoon(self):
         h=d.ListingHTML(src("네이버웹툰")["url"])
         h.feed("""<a href="#n" onclick="show('30001')">백엔드 개발 인턴</a>""")

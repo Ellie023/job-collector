@@ -31,8 +31,7 @@ SENIOR = re.compile(r"경력직|시니어|수석|책임급|\b(?:senior|staff|pri
 NONTECH = re.compile(r"인재\s*개발|신인\s*개발|\bHRD\b|디자이너|designer|account executive|partner management|사업개발|비즈니스 개발|영업|인사|마케팅|디자인|경영지원|콘텐츠 기획|기획자|회계|채용담당|business development|sales|marketing|recruiter|account manager|graphic design|human resources", re.I)
 FRONT = re.compile(r"프론트엔드|front[ -]?end|frontend", re.I)
 TALENT = re.compile(r"인재풀|인재DB|채용관심등록|expression of interest|talent pool|talent community", re.I)
-KR = re.compile(r"대한민국|한국|서울|판교|성남|경기|인천|수원|대전|부산|대구|제주|광주|울산|세종|충청|전라|경상|강원|Seoul|South Korea|Republic of Korea|Korea(?:, Republic of)?|Pangyo|Seongnam|Incheon|Gyeonggi|Busan|Daejeon", re.I)
-METRO = re.compile(r"서울|판교|성남|경기|인천|수원|재택|수도권|Seoul|Pangyo|Seongnam|Incheon|Gyeonggi|remote",re.I)
+KR = re.compile(r"대한민국|한국|서울|판교|성남|경기|인천|수원|대전|부산|대구|제주|광주|울산|세종|충청|충남|충북|전라|전남|전북|경상|경남|경북|강원|천안시|청주시|포항시|목포시|Seoul|South Korea|Republic of Korea|Korea(?:, Republic of)?|Pangyo|Seongnam|Incheon|Gyeonggi|Busan|Daejeon", re.I)
 REQUIRED_EXP = re.compile(r"(?:경력|실무)\s*(?:최소\s*)?[1-9]\d*\s*년\s*(?:이상|필수)|(?:at least|minimum(?: of)?)\s*[1-9]\d*\+?\s*years?|\b[1-9]\d*\+\s*years?\b|\b[1-9]\d*\s+years?\s+of\s+(?:[\w-]+\s+){0,5}experience|\b[1-9]\d*\s*[-–—~]\s*\d+\s*years?\b|\b[1-9]\d*\s+years?\s+(?:working|work|relevant|professional)\s+experience",re.I)
 # Korean word order "3년 이상의 백엔드 개발 경험"; not applied when the same line also accepts new grads.
 KO_EXP = re.compile(r"[1-9]\d*\s*년\s*(?:차\s*)?이상[^\n.]{0,60}(?:경력|경험|실무)|(?:경력|경험|실무)[^\n.]{0,15}?[1-9]\d*\s*년\s*(?:차\s*)?이상|경력\s*[1-9]\d*\s*[~–-]\s*\d+\s*년",re.I)
@@ -67,7 +66,9 @@ def mandatory_segments(text):
             preferred=False; qualifications=True; continue
         if re.match(r"^(?:supporting your|benefits|our values|moloco values|additional resources|복리후생|전형절차|privacy notice)",v,re.I):
             preferred=True; qualifications=False; continue
-        if not preferred and not PREFERRED.search(v):
+        if eligibility.NON_REQUIREMENT_HEAD.match(v):
+            preferred=False; qualifications=False; continue
+        if not preferred and not PREFERRED.search(v) and not eligibility.employer_experience(v):
             if qualifications and re.search(r"(?:\bMS\b|master'?s|Ph\.?D\.?|doctoral).{0,30}degree|(?:석사|박사)\s*학위",v,re.I) and not re.search(r"\bBS\b|bachelor|학사|equivalent|pursuing BS",v,re.I):
                 out.append("석사 필수")
             out.append(v)
@@ -132,20 +133,26 @@ def location_of(job):
     loc=job.get("jobLocation",[])
     if isinstance(loc,dict): loc=[loc]
     values=[]
-    for v in loc or []:
+    for v in loc if isinstance(loc,list) else []:
         a=v.get("address",{}) if isinstance(v,dict) else {}
         if isinstance(a,dict):
-            values.extend(str(a.get(k) or "") for k in ("addressLocality","addressRegion","addressCountry"))
-            if a.get("addressCountry") in ("KR","KOR"): values.append("한국")
+            country=eligibility.address_country(a)
+            address=eligibility.address_text(a)
+            place=norm(" ".join(x for x in (address,"한국" if country in eligibility.KOREA else country) if x))
+            if place: values.append(place)
         elif a: values.append(str(a))
-    return norm(" ".join(values))
+    return "; ".join(dict.fromkeys(values))
 def location_text(body):
-    m=re.search(r"(?:근무지|근무지역|근무 장소|job location|location|locations)\s*[:：]?\s*([^\n]{1,70})",body,re.I)
+    m=re.search(r"(?:근무지역|근무지|근무 장소|job location|locations|location)\s*[:：]?\s*([^\n]{1,70})",body,re.I)
     if m and KR.search(m.group(1)): return norm(m.group(1))
     return ""
 def role_excerpt(text):
     match=re.search(r"(?:the opportunity|what you.ll build|what you.ll do|responsibilities|담당업무|주요업무|직무 내용|업무내용)",text,re.I)
     return norm(text[match.start():] if match else text)[:1000]
+
+def region_check(src,company,location,text):
+    if norm(location or "") in ("", "미확인", "미공개", "-") or src.get("large") or src.get("named") or src.get("global") or src.get("public"): return "",""
+    return eligibility.region_check(location,company,eligibility.company_size(text))
 
 def row_for(src,url,title,text,*,company="",location="",number="",posted="",deadline=None,employment="",official=True,apply_evidence=False):
     import html
@@ -164,8 +171,7 @@ def row_for(src,url,title,text,*,company="",location="",number="",posted="",dead
         return None,"해외 근무"
     if src.get("portal") and not company: return None,"실제 채용 기업 미확인"
     company=company or src["company"]
-    if location and KR.search(location) and not METRO.search(location) and not (src.get("large") or src.get("named") or src.get("global") or src.get("public")):
-        return None,"중소/규모 미확인 비수도권"
+    if region_check(src,company,location,text)[0]=="제외": return None,"수도권 외 중소기업"
     fit="상" if STRONG.search(title) or (TECH.search(title) and len(set(x.casefold() for x in STRONG.findall(text[:4000])))>=2) else "중" if TECH.search(title) else "하"
     if fit=="하" and (src.get("public") or not (src.get("large") or src.get("global") or src.get("named"))): return None,"중 이상 조건 불충족"
     if re.search(r"2027\s*년?\s*(?:1\s*학기|spring semester).{0,45}(?:재학|enroll)",text,re.I): return None,"2027년 1학기 재학 필수 가능성; 검토"
@@ -182,7 +188,8 @@ def row_for(src,url,title,text,*,company="",location="",number="",posted="",dead
         day=deadline_serial(now().date().isoformat())[0]
         if end<day: return None,"마감 날짜 경과"
     label=title+" "+str(employment)
-    kind="인턴" if re.search(r"인턴|\bintern",label,re.I) else "어시스턴트" if re.search(r"어시스턴트|\bassistant",title,re.I) else "계약직" if re.search(r"계약직|contract",label,re.I) else "정규직" if re.search(r"정규직|full.time|permanent",label,re.I) else "미확인"
+    declared_kind=eligibility.employment_kind(employment,title,text)
+    kind="인턴" if re.search(r"인턴|\bintern",label,re.I) else "어시스턴트" if re.search(r"어시스턴트|\bassistant",title,re.I) else "계약직" if re.search(r"계약직|contract",label,re.I) or declared_kind=="계약직" else "정규직" if re.search(r"정규직|full.time|permanent",label,re.I) else "미확인"
     uid=employer_key(company)+"-"+hashlib.sha256((canonical(url)+"|"+key(title)).encode()).hexdigest()[:16]
     # The board entry/official posting is not equivalent to tested submission.
     # For a platform listing the URL belongs in source history, never official URL.
@@ -454,7 +461,7 @@ def collect_source(src,args,sheet=None):
             details+=1; row,why=row_for(src,url,title,**fields)
             if not row:
                 review.append({"url":url,"title":title,"reason":why}); continue
-            limit,why=eligibility.graduation_check(title,fields.get("text"))
+            limit,why=eligibility.strictest(eligibility.graduation_check(title,fields.get("text")),eligibility.experience_check(title,fields.get("text")),region_check(src,row[1],fields.get("location"),fields.get("text")))
             if limit:
                 review.append({"url":url,"title":title,"reason":why})
                 if sheet and limit=="검토":
@@ -477,7 +484,7 @@ def collect_source(src,args,sheet=None):
             if not src.get("portal") and not src.get("shared") and TECH.search(label) and JUNIOR.search(label):
                 location=(info or {}).get("location") or next((m.group(0) for m in KR.finditer(label)), "")
                 row,_=row_for(src,url,card(src,label)[0] if src.get("card_title") else label,label,location=location,deadline=card(src,label)[2])
-                if row:
+                if row and not region_check(src,row[1],location,label)[0]:
                     row[17]="공식 목록만 확인; 상세/접수/자격 미확인"
                     found+=1; candidates.append(row)
                     if sheet:
