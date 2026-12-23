@@ -9,6 +9,7 @@ permissions:
 concurrency:
   group: core-job-collector
   cancel-in-progress: false
+  queue: max # Keep every waiting run; the default replaces the pending one.
 jobs:
   verify:
     runs-on: ubuntu-latest

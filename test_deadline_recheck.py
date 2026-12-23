@@ -361,6 +361,8 @@ class RepairTests(unittest.TestCase):
         self.assertEqual(verdict(dict(base,auxiliary_verified=1)),2)
         self.assertEqual(verdict(dict(base,auxiliary_verified=1,write_errors=1)),3)
         self.assertEqual(verdict(dict(base,due=0)),2)
+        for states,code in ((("실행 오류","검색 성공"),3),(("접근 실패","접근 실패"),3),(("접근 실패","부분 확인"),2)):
+            self.assertEqual(verdict(dict(base,due=0,sources=[{"status":s} for s in states])),code,states)
     def test_run_read_only_end_to_end(self):
         row=pad(["id","NAVER Cloud","","실시간 음성 대화 모델 기술 연구 (체험형 인턴)"]);row[8]=46379;row[10]="미확인"
         class Fake:

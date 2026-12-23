@@ -12,6 +12,7 @@ from cryptography.fernet import Fernet, InvalidToken
 FIELDS=("name","write_enabled","pending","seen")
 COUNTS=("detail_links","known_skipped","details","found","saved","duplicates","list_attempts","lists_with_links")
 STATUSES={"부분 확인","접근 실패","목록 미확인","실행 오류","저장 미완료","기록 미완료","최종 재조회 불일치","최종 재조회 오류","DB 초기화 실패"}
+UNREACHED={"접근 실패","목록 미확인"}
 ERROR_TYPES={"HTTPError","HttpError","URLError","TimeoutError","ConnectionError","ConnectionResetError","RemoteDisconnected","RuntimeError","ValueError","TypeError","KeyError","OSError","ProviderError","ReportError","JSONDecodeError","SSLError","Error","PlaywrightTimeoutError","PermissionError","FileNotFoundError","IndexError","AttributeError"}
 FIXED_ERRORS=("복구 암호화 설정 오류","시간 예산으로 나머지 목록 미조회","시간 예산으로 나머지 상세 미조회","시간 예산으로 나머지 API 검색 미조회","검색 0건 응답이나 필터 적용 미확인","목록 링크 미확보","허가된 대체 검색 API 미설정")
 class ReportError(RuntimeError):pass
@@ -78,9 +79,23 @@ def aggregate(row,source):
     r["errors"]=list(dict.fromkeys(error_type(x) for x in errors)) if isinstance(errors,list) else ["기타 오류"]
     return r
 
-def summarize(path,source):
+def verify(folder,matrix):
+    """0 when every planned source reported and at least one was really checked, else 3.
+
+    matrix is the plan job's output, so a missing or unreadable report never passes."""
+    planned=[str(x["id"]) for x in json.loads(matrix)["include"]]
+    statuses={}
+    for i in planned:
+        try:statuses[i]=json.loads((Path(folder)/f"platform-status-{i}.json").read_text(encoding="utf-8"))
+        except (OSError,ValueError):pass
+    checked=sum("부분 확인" in s for s in statuses.values())
+    print(f"보고된 출처 {len(statuses)}/{len(planned)}; 확인된 출처 {checked}/{len(planned)}")
+    return 0 if checked and len(statuses)==len(planned) else 3
+
+def summarize(path,source,status_out=None):
     rows=json.loads(Path(path).read_text()) if Path(path).exists() else []
     safe=[aggregate(r,source) for r in rows if isinstance(r,dict)] or [aggregate({"errors":["ReportError"]},source)]
+    if status_out:Path(status_out).write_text(json.dumps([r["status"] for r in safe],ensure_ascii=False),encoding="utf-8")
     for r in safe:print("RESULT",json.dumps(r,ensure_ascii=False))
     keys=("name","status","detail_links","known_skipped","details","found","saved","duplicates","review","pending","dropped")
     out=["|출처|상태|링크|기존 제외|상세|후보|저장|중복|검토|미저장|복구 종료|","|"+"---|"*len(keys)]
@@ -92,9 +107,10 @@ def summarize(path,source):
 
 def main():
     p=argparse.ArgumentParser()
-    p.add_argument("command",choices=("check-key","check","summarize"))
+    p.add_argument("command",choices=("check-key","check","summarize","verify"))
     p.add_argument("--path",type=Path)
     p.add_argument("--source")
+    p.add_argument("--status-out",type=Path)
     a=p.parse_args()
     try:
         if a.command=="check-key":load_key(required=True);return 0
@@ -102,7 +118,8 @@ def main():
             rows=read_recovery(a.path,load_key(required=True))
             if not rows or any(r["name"]!=a.source for r in rows):raise ReportError("wrong source")
             return 0 if any(r["write_enabled"] for r in rows) else 2
-        summarize(a.path,a.source);return 0
+        if a.command=="verify":return verify(a.path,os.environ["MATRIX"])
+        summarize(a.path,a.source,a.status_out);return 0
     except Exception:
         print("보고서 처리 오류",file=sys.stderr);return 3
 if __name__=="__main__":sys.exit(main())
