@@ -19,7 +19,7 @@ on:
         type: boolean
         default: false
   schedule:
-    - cron: '0 21 * * *' # 06:00 KST
+    - cron: '30 20 * * *' # 05:30 KST
 permissions:
   contents: read
 concurrency:
