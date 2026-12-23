@@ -1,0 +1,443 @@
+[
+  {
+    "day": 1,
+    "group": "구글코리아",
+    "company": "구글코리아",
+    "url": "https://www.google.com/about/careers/applications/jobs/results/?location=Korea%2C%20Republic%20of",
+    "detail": "/jobs/results/[0-9]+-",
+    "global": true
+  },
+  {
+    "day": 1,
+    "group": "애플코리아",
+    "company": "애플코리아",
+    "url": "https://jobs.apple.com/ko-kr/search?location=seoul-SEO",
+    "detail": "/details/[0-9]+",
+    "global": true
+  },
+  {
+    "day": 1,
+    "group": "우버코리아",
+    "company": "우버코리아",
+    "url": "https://www.uber.com/global/en/careers/list/?location=KOR",
+    "detail": "/careers/list/[0-9]+",
+    "global": true
+  },
+  {
+    "day": 1,
+    "group": "AWS 한국",
+    "company": "AWS 한국",
+    "url": "https://www.amazon.jobs/en/locations/seoul-south-korea",
+    "detail": "/(?:en/)?jobs/[0-9]+",
+    "global": true
+  },
+  {
+    "day": 1,
+    "group": "마이크로소프트 한국",
+    "company": "마이크로소프트 한국",
+    "url": "https://careers.microsoft.com/v2/global/en/home.html",
+    "detail": "/(?:job|jobs)/[0-9]+",
+    "hosts": [
+      "apply.careers.microsoft.com",
+      "jobs.careers.microsoft.com"
+    ],
+    "global": true
+  },
+  {
+    "day": 1,
+    "group": "오라클 한국",
+    "company": "오라클 한국",
+    "url": "https://careers.oracle.com/en/sites/jobsearch/jobs?location=Korea%2C%20Republic%20of",
+    "detail": "/job/[0-9]+",
+    "hosts": [
+      "eeho.fa.us2.oraclecloud.com"
+    ],
+    "global": true
+  },
+  {
+    "day": 1,
+    "group": "SAP 한국",
+    "company": "SAP 한국",
+    "url": "https://jobs.sap.com/en/jobs/?location=Seoul",
+    "detail": "/en/jobs/[0-9]+/",
+    "global": true
+  },
+  {
+    "day": 1,
+    "group": "IBM",
+    "company": "IBM",
+    "url": "https://www.ibm.com/careers/search",
+    "detail": "/(?:job|jobs|careers/job)/[^/?#]+",
+    "hosts": [
+      "ibmglobal.avature.net"
+    ],
+    "global": true
+  },
+  {
+    "day": 1,
+    "group": "Salesforce",
+    "company": "Salesforce",
+    "url": "https://careers.salesforce.com/en/jobs/",
+    "detail": "/jobs/[^/?#]+/[^/?#]+",
+    "global": true
+  },
+  {
+    "day": 1,
+    "group": "Red Hat",
+    "company": "Red Hat",
+    "url": "https://redhat.wd5.myworkdayjobs.com/en-US/jobs",
+    "detail": "/job/",
+    "global": true
+  },
+  {
+    "day": 1,
+    "group": "NVIDIA",
+    "company": "NVIDIA",
+    "url": "https://nvidia.wd5.myworkdayjobs.com/NVIDIAExternalCareerSite",
+    "detail": "/job/",
+    "global": true
+  },
+  {
+    "day": 1,
+    "group": "AMD",
+    "company": "AMD",
+    "url": "https://careers.amd.com/careers-home/jobs",
+    "detail": "/jobs/[0-9]+",
+    "global": true
+  },
+  {
+    "day": 1,
+    "group": "Intel",
+    "company": "Intel",
+    "url": "https://intel.wd1.myworkdayjobs.com/External",
+    "detail": "/job/",
+    "global": true
+  },
+  {
+    "day": 1,
+    "group": "Qualcomm",
+    "company": "Qualcomm",
+    "url": "https://careers.qualcomm.com/careers",
+    "detail": "/(?:job|jobs)/[0-9]+",
+    "global": true
+  },
+  {
+    "day": 1,
+    "group": "Arm",
+    "company": "Arm",
+    "url": "https://careers.arm.com/search-jobs",
+    "detail": "/job/",
+    "global": true
+  },
+  {
+    "day": 1,
+    "group": "Cloudflare",
+    "company": "Cloudflare",
+    "url": "https://job-boards.greenhouse.io/cloudflare",
+    "detail": "/cloudflare/jobs/[0-9]+",
+    "greenhouse": "cloudflare",
+    "global": true
+  },
+  {
+    "day": 1,
+    "group": "Datadog",
+    "company": "Datadog",
+    "url": "https://careers.datadoghq.com/",
+    "detail": "/detail/|/jobs/[0-9]+",
+    "global": true
+  },
+  {
+    "day": 1,
+    "group": "Snowflake",
+    "company": "Snowflake",
+    "url": "https://careers.snowflake.com/us/en",
+    "detail": "/job/",
+    "global": true
+  },
+  {
+    "day": 1,
+    "group": "MongoDB",
+    "company": "MongoDB",
+    "url": "https://www.mongodb.com/company/careers/teams",
+    "detail": "/careers/jobs/[0-9]+",
+    "global": true
+  },
+  {
+    "day": 1,
+    "group": "Elastic",
+    "company": "Elastic",
+    "url": "https://jobs.elastic.co/",
+    "detail": "/(?:job|jobs)/[^/?#]+",
+    "global": true
+  },
+  {
+    "day": 1,
+    "group": "HashiCorp",
+    "company": "HashiCorp",
+    "url": "https://www.hashicorp.com/careers",
+    "detail": "/(?:job|jobs)/[^/?#]+",
+    "global": true
+  },
+  {
+    "day": 1,
+    "group": "GitLab",
+    "company": "GitLab",
+    "url": "https://job-boards.greenhouse.io/gitlab",
+    "detail": "/gitlab/jobs/[0-9]+",
+    "greenhouse": "gitlab",
+    "global": true
+  },
+  {
+    "day": 1,
+    "group": "Atlassian",
+    "company": "Atlassian",
+    "url": "https://www.atlassian.com/company/careers/all-jobs",
+    "detail": "/careers/[^/?#]+/[0-9]+",
+    "global": true
+  },
+  {
+    "day": 1,
+    "group": "Cisco",
+    "company": "Cisco",
+    "url": "https://jobs.cisco.com/jobs/SearchJobs/",
+    "detail": "/jobs/ProjectDetail/",
+    "global": true
+  },
+  {
+    "day": 1,
+    "group": "기타 글로벌 기술기업",
+    "company": "ServiceNow",
+    "url": "https://careers.servicenow.com/en/jobs/",
+    "detail": "/jobs/[^/?#]+/[^/?#]+",
+    "global": true
+  },
+  {
+    "day": 2,
+    "group": "국내 대기업 IT 계열사",
+    "company": "CJ올리브네트웍스",
+    "url": "https://www.cjolivenetworks.co.kr/recruit/job_notice",
+    "detail": "/(?:bestDetail|detail)\\.fo\\?[^#]*zz_jo_num=",
+    "hosts": [
+      "recruit.cj.net"
+    ],
+    "large": true
+  },
+  {
+    "day": 2,
+    "group": "국내 대기업 IT 계열사",
+    "company": "현대오토에버",
+    "url": "https://career.hyundai-autoever.com/",
+    "detail": "/(?:job_posting|recruit|jobs|o)/[^/?#]+",
+    "large": true
+  },
+  {
+    "day": 2,
+    "group": "국내 대기업 IT 계열사",
+    "company": "한화시스템 ICT",
+    "url": "https://www.hanwhain.com/web/apply/notification/list.do",
+    "detail": "notification/(?:view|detail)\\.do",
+    "large": true,
+    "shared": true
+  },
+  {
+    "day": 2,
+    "group": "게임 기업",
+    "company": "넥슨",
+    "url": "https://careers.nexon.com/recruit",
+    "detail": "/recruit/[0-9]+",
+    "large": true
+  },
+  {
+    "day": 2,
+    "group": "게임 기업",
+    "company": "크래프톤",
+    "url": "https://www.krafton.com/careers/",
+    "detail": "/(?:job|jobs)/[0-9]+",
+    "hosts": [
+      "job-boards.greenhouse.io",
+      "boards.greenhouse.io"
+    ],
+    "large": true
+  },
+  {
+    "day": 2,
+    "group": "게임 기업",
+    "company": "스마일게이트",
+    "url": "https://careers.smilegate.com/",
+    "detail": "/(?:job|jobs|recruit)/[^/?#]+",
+    "large": true
+  },
+  {
+    "day": 2,
+    "group": "게임 기업",
+    "company": "엔씨소프트",
+    "url": "https://careers.ncsoft.com/",
+    "detail": "/(?:job|jobs|recruit)/[^/?#]+",
+    "large": true
+  },
+  {
+    "day": 2,
+    "group": "플랫폼 기업",
+    "company": "카카오모빌리티",
+    "url": "https://kakaomobility.career.greetinghr.com/ko",
+    "detail": "/ko/o/[0-9]+",
+    "large": true
+  },
+  {
+    "day": 2,
+    "group": "플랫폼 기업",
+    "company": "네이버웹툰",
+    "url": "https://recruit.webtoonscorp.com/rcrt/list.do",
+    "detail": "/rcrt/view\\.do\\?[^#]*annoId=",
+    "large": true
+  },
+  {
+    "day": 3,
+    "group": "직방",
+    "company": "직방",
+    "url": "https://zigbang.career.greetinghr.com/ko",
+    "detail": "/ko/o/[0-9]+",
+    "named": true
+  },
+  {
+    "day": 3,
+    "group": "야놀자",
+    "company": "야놀자",
+    "url": "https://www.yanoljagroup.com/ko/apply",
+    "detail": "/(?:apply|jobs|job)/[^/?#]+",
+    "hosts": [
+      "yanolja.wd3.myworkdayjobs.com"
+    ],
+    "named": true
+  },
+  {
+    "day": 3,
+    "group": "몰로코",
+    "company": "몰로코",
+    "url": "https://job-boards.greenhouse.io/moloco",
+    "detail": "/moloco/jobs/[0-9]+",
+    "greenhouse": "moloco",
+    "named": true,
+    "global": true
+  },
+  {
+    "day": 3,
+    "group": "두나무",
+    "company": "두나무",
+    "url": "https://career.dunamu.com/",
+    "detail": "/(?:job_posting|jobs|recruit|o)/[^/?#]+",
+    "named": true
+  },
+  {
+    "day": 3,
+    "group": "센드버드",
+    "company": "센드버드",
+    "url": "https://sendbird.com/careers",
+    "detail": "/(?:job|jobs)/[0-9]+",
+    "hosts": [
+      "job-boards.greenhouse.io",
+      "boards.greenhouse.io"
+    ],
+    "named": true,
+    "global": true
+  },
+  {
+    "day": 3,
+    "group": "기타 핀테크·커머스·모빌리티",
+    "company": "카카오페이",
+    "url": "https://kakaopay.career.greetinghr.com/ko",
+    "detail": "/ko/o/[0-9]+",
+    "named": true
+  },
+  {
+    "day": 3,
+    "group": "기타 핀테크·커머스·모빌리티",
+    "company": "카카오뱅크",
+    "url": "https://recruit.kakaobank.com/",
+    "detail": "/jobs/[0-9]+",
+    "named": true
+  },
+  {
+    "day": 4,
+    "group": "잡알리오 (심층)",
+    "company": "잡알리오",
+    "url": "https://job.alio.go.kr/recruit.do",
+    "detail": "/(?:recruit|recruitView|jobDetail)\\.do\\?",
+    "portal": true,
+    "public": true
+  },
+  {
+    "day": 4,
+    "group": "나라일터",
+    "company": "나라일터",
+    "url": "https://www.gojobs.go.kr/apmList.do",
+    "detail": "/(?:apmView|apmDetail|emplyInfoView)\\.do\\?",
+    "portal": true,
+    "public": true
+  },
+  {
+    "day": 4,
+    "group": "지방공공기관",
+    "company": "클린아이 잡플러스",
+    "url": "https://job.cleaneye.go.kr/",
+    "detail": "/(?:recruit|job|emp)[^?#]*[?]",
+    "portal": true,
+    "public": true
+  },
+  {
+    "day": 4,
+    "group": "주요 공기업 공식 페이지",
+    "company": "한국전력공사",
+    "url": "https://recruit.kepco.co.kr/",
+    "detail": "/(?:recruit|notice|job)/[^/?#]+",
+    "public": true
+  },
+  {
+    "day": 4,
+    "group": "주요 공기업 공식 페이지",
+    "company": "한국수자원공사",
+    "url": "https://www.kwater.or.kr/recr/sub02/notiList.do",
+    "detail": "/recr/[^?#]*(?:View|Detail)\\.do[?]",
+    "public": true
+  },
+  {
+    "day": 5,
+    "group": "중소기업·스타트업",
+    "company": "로켓펀치",
+    "url": "https://www.rocketpunch.com/jobs",
+    "detail": "/jobs/[0-9]+",
+    "portal": true
+  },
+  {
+    "day": 5,
+    "group": "슈퍼루키 (심층)",
+    "company": "슈퍼루키",
+    "url": "https://www.superookie.com/jobs/search",
+    "detail": "/jobs/[0-9a-f]{24}",
+    "portal": true
+  },
+  {
+    "day": 5,
+    "group": "링커리어 (심층)",
+    "company": "링커리어",
+    "url": "https://linkareer.com/list/recruit",
+    "detail": "/activity/[0-9]+",
+    "portal": true
+  },
+  {
+    "day": 5,
+    "group": "캐치 (심층)",
+    "company": "캐치",
+    "url": "https://www.catch.co.kr/NCS/RecruitInfo",
+    "detail": "/NCS/RecruitInfoDetails/[0-9]+",
+    "portal": true
+  },
+  {
+    "day": 5,
+    "group": "점핏 (심층)",
+    "company": "점핏",
+    "url": "https://www.jumpit.co.kr/positions",
+    "detail": "/position/[0-9]+",
+    "portal": true
+  }
+]

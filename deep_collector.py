@@ -1,0 +1,412 @@
+"""Weekday discovery; shared A:S DB, dedicated coverage rows, no revalidation sweep."""
+import argparse
+import datetime as dt
+import hashlib
+import json
+import os
+import re
+import sys
+import urllib.request
+import urllib.parse
+from collections import defaultdict
+from pathlib import Path
+
+from collector import (ROOT, DB, COVER, HISTORY, HEAD, HTML, Sheet, canonical,
+                       deadline_serial, now, stamp, norm, structured, links,
+                       db_error, CLOSED)
+
+TASK = "요일별 심층 탐색"
+DAYS = {"mon": 1, "tue": 2, "wed": 3, "thu": 4, "fri": 5}
+TECH = re.compile(r"백엔드|서버|클라우드|인프라|시스템|전산|정보보안|네트워크|데이터|개발자|개발|엔지니어|소프트웨어|임베디드|자동화|테스트|아키텍처|기술지원|\b(?:backend|back-end|server|cloud|infra(?:structure)?|system|network|security|data|software|developer|engineer|devops|sre|ml|ai|qa|test|architect|technical support|technical operations)\b", re.I)
+STRONG = re.compile(r"백엔드|서버|클라우드|인프라|분산|시스템|전산|네트워크|Docker|Kubernetes|Python|FastAPI|AWS|PostgreSQL|\b(?:backend|back-end|server|cloud|infra(?:structure)?|system|network|devops|sre|platform engineering|distributed|container)\b", re.I)
+PUBLIC_TECH = re.compile(r"백엔드|서버|클라우드|인프라|전산|정보시스템|시스템|정보보안|네트워크|DevOps|SRE|backend|server|cloud|infrastructure|network|system", re.I)
+JUNIOR = re.compile(r"신입|경력\s*무관|인턴|어시스턴트|주니어|졸업예정|경력\s*없이|\b(?:intern(?:ship)?|entry[- ]level|junior|new[- ]grad(?:uate)?|graduate|associate|assistant)\b", re.I)
+SENIOR = re.compile(r"경력직|시니어|수석|책임급|\b(?:senior|staff|principal|director|head of|lead engineer|manager)\b", re.I)
+NONTECH = re.compile(r"사업개발|비즈니스 개발|영업|인사|마케팅|디자인|경영지원|콘텐츠 기획|기획자|회계|채용담당|business development|sales|marketing|recruiter|account manager|graphic design|human resources", re.I)
+FRONT = re.compile(r"프론트엔드|front[ -]?end|frontend", re.I)
+TALENT = re.compile(r"인재풀|인재DB|채용관심등록|expression of interest|talent pool|talent community", re.I)
+KR = re.compile(r"대한민국|한국|서울|판교|성남|경기|인천|수원|대전|부산|대구|제주|광주|울산|세종|충청|전라|경상|강원|Seoul|South Korea|Republic of Korea|Korea(?:, Republic of)?|Pangyo|Seongnam|Incheon|Gyeonggi|Busan|Daejeon", re.I)
+METRO = re.compile(r"서울|판교|성남|경기|인천|수원|재택|수도권|Seoul|Pangyo|Seongnam|Incheon|Gyeonggi|remote",re.I)
+REQUIRED_EXP = re.compile(r"(?:경력|실무)\s*(?:최소\s*)?[1-9]\d*\s*년\s*(?:이상|필수)|(?:at least|minimum(?: of)?)\s*[1-9]\d*\+?\s*years?|\b[1-9]\d*\+\s*years?\b|\b[1-9]\d*\s+years?\s+of\s+(?:[\w-]+\s+){0,5}experience|\b[1-9]\d*\s*[-–—~]\s*\d+\s*years?\b|\b[1-9]\d*\s+years?\s+(?:working|work|relevant|professional)\s+experience",re.I)
+DEGREE = re.compile(r"(?:석사|박사)\s*(?:학위\s*)?(?:필수|이상)|(?:master'?s|doctoral|phd)\s*(?:degree\s*)?(?:required|or higher)|must (?:have|hold) (?:a )?(?:master'?s|phd)",re.I)
+PREFERRED = re.compile(r"우대|선호|preferred|nice to have|bonus|plus",re.I)
+POSTING = re.compile(r"^(?:채용공고|채용 정보|recruitment|careers|open roles|jobs?|지원하기|apply(?: now)?|상세보기|더보기)$",re.I)
+CORE_ALIASES = {"naver":"네이버","navercorp":"네이버","navercloud":"네이버클라우드","navercloudcorp":"네이버클라우드",
+ "kakao":"카카오","lineplus":"라인플러스","coupang":"쿠팡","woowahan":"우아한형제들","daangn":"당근",
+ "viva republica":"토스","비바리퍼블리카":"토스","toss":"토스","nhncloud":"NHN Cloud","ktcloud":"KT Cloud",
+ "samsungsds":"삼성SDS","lgcns":"LG CNS","megazonecloud":"메가존클라우드","bespinglobal":"베스핀글로벌",
+ "gabia":"가비아","cafe24":"카페24","smileshark":"스마일샤크","moloco":"몰로코","sendbird":"센드버드",
+ "google":"구글코리아","googlekorea":"구글코리아","sap":"SAP 한국","sapkorea":"SAP 한국"}
+def key(s):
+    s = re.sub(r"(주식회사|\(주\)|㈜|\binc\.?\b|\bltd\.?\b)", "", str(s or ""), flags=re.I)
+    return re.sub(r"[^\w가-힣]", "", s.casefold())
+ALIASES = {key(k): key(v) for k,v in CORE_ALIASES.items()}
+def employer_key(s): return ALIASES.get(key(s), key(s))
+CORE = {employer_key(s["company"]) for s in json.loads((ROOT/"sources.json").read_text())}
+# Explicitly exclude subsidiaries covered by the existing core collector when the portal
+# identifies them. Do not infer identity from words appearing in an unrelated JD.
+CORE |= {employer_key(x) for x in ("토스페이먼츠","토스뱅크","토스증권","토스인슈어런스","당근페이")}
+
+def excluded_core(company): return employer_key(company) in CORE
+def clean_html(x):
+    import html
+    h=HTML(); h.feed(html.unescape(str(x or ""))); return "\n".join(norm(t) for t in h.body if norm(t))
+def mandatory_segments(text):
+    # Distinguish sections, not just individual lines containing "preferred".
+    out=[]; preferred=False; qualifications=False
+    for raw in re.split(r"[\n\r;•]",text):
+        v=norm(raw)
+        if not v: continue
+        if re.match(r"^(?:preferred (?:qualifications|skills)|nice to have|우대\s*(?:조건|사항|자격))",v,re.I): preferred=True; continue
+        if re.match(r"^(?:basic qualifications|required (?:qualifications|skills)|minimum qualifications|지원\s*자격|필수\s*(?:자격|사항)|자격요건)",v,re.I):
+            preferred=False; qualifications=True; continue
+        if re.match(r"^(?:supporting your|benefits|our values|moloco values|additional resources|복리후생|전형절차|privacy notice)",v,re.I):
+            preferred=True; qualifications=False; continue
+        if not preferred and not PREFERRED.search(v):
+            if qualifications and re.search(r"(?:\bMS\b|master'?s|Ph\.?D\.?|doctoral).{0,30}degree|(?:석사|박사)\s*학위",v,re.I) and not re.search(r"\bBS\b|bachelor|학사|equivalent|pursuing BS",v,re.I):
+                out.append("석사 필수")
+            out.append(v)
+    return out
+def evidence(text, loc):
+    return "; ".join(x for x in (loc, "졸업·신입 조건 원문 확인 필요" if not JUNIOR.search(text) else "신입/인턴 관련 문구 확인; 졸업 조건 별도 확인") if x)
+
+def read_http(url, accept="text/html", timeout=10):
+    req=urllib.request.Request(url,headers={"User-Agent":"Mozilla/5.0 CareerMonitor/1.0","Accept":accept})
+    with urllib.request.urlopen(req,timeout=timeout) as r:
+        raw=r.read(6_000_001)
+        if len(raw)>6_000_000: raise RuntimeError("response exceeds size limit")
+        return raw.decode(r.headers.get_content_charset() or "utf-8",errors="replace"),r.geturl()
+class ListingHTML(HTML):
+    # Webtoon's official list uses show(id), rather than an href. The known
+    # listing resolves that identifier to the public official detail URL.
+    def __init__(self,url):
+        super().__init__(); self.url=url
+    def handle_starttag(self,tag,attrs):
+        a=dict(attrs)
+        if tag=="a" and urllib.parse.urlsplit(self.url).hostname=="recruit.webtoonscorp.com":
+            m=re.fullmatch(r"show\('([0-9]+)'\);?",a.get("onclick",""))
+            if m:
+                a["href"]="/rcrt/view.do?annoId="+m.group(1)
+                attrs=list(a.items())
+        return super().handle_starttag(tag,attrs)
+
+def get_page(url):
+    html,_=read_http(url)
+    h=ListingHTML(url); h.feed(html); return h
+def location_of(job):
+    loc=job.get("jobLocation",[])
+    if isinstance(loc,dict): loc=[loc]
+    values=[]
+    for v in loc or []:
+        a=v.get("address",{}) if isinstance(v,dict) else {}
+        if isinstance(a,dict):
+            values.extend(str(a.get(k) or "") for k in ("addressLocality","addressRegion","addressCountry"))
+            if a.get("addressCountry") in ("KR","KOR"): values.append("한국")
+        elif a: values.append(str(a))
+    return norm(" ".join(values))
+def location_text(body):
+    m=re.search(r"(?:근무지|근무지역|근무 장소|job location|location|locations)\s*[:：]?\s*([^\n]{1,70})",body,re.I)
+    if m and KR.search(m.group(1)): return norm(m.group(1))
+    return ""
+def role_excerpt(text):
+    match=re.search(r"(?:the opportunity|what you.ll build|what you.ll do|responsibilities|담당업무|주요업무|직무 내용|업무내용)",text,re.I)
+    return norm(text[match.start():] if match else text)[:1000]
+
+def row_for(src,url,title,text,*,company="",location="",number="",posted="",deadline=None,employment="",official=True,apply_evidence=False):
+    title=norm(title); text=str(text or "")
+    if not title or POSTING.fullmatch(title) or TALENT.search(title) or CLOSED.search(text): return None,"공고 아님/마감"
+    if excluded_core(company or src["company"]): return None,"핵심 기업 수집 담당"
+    if not TECH.search(title) and not (re.search(r"IT|정보통신|전산|디지털",title,re.I) and TECH.search(text)): return None,"기술직 미확보"
+    if re.search(r"번역|통역|식자|로컬라이제이션|localization|translator|interpreter|화장품|수질|식품|품질관리|SCM 품질|제조 품질|품질검사",title,re.I) and not STRONG.search(title): return None,"비IT 직무"
+    if (FRONT.search(title) and not re.search(r"풀스택|full.?stack|백엔드|backend",title,re.I)) or (NONTECH.search(title) and not re.search(r"기술지원|technical support|solutions architect|데이터 엔지니어",title,re.I)): return None,"제외 직무"
+    if SENIOR.search(title) or re.search(r"전문연구요원",title) or (re.search(r"경력",title) and not JUNIOR.search(title)) or any(REQUIRED_EXP.search(s) or DEGREE.search(s) for s in mandatory_segments(text)):
+        return None,"경력/학위 필수 또는 경력 전용"
+    if src.get("public") and not PUBLIC_TECH.search(title+" "+text[:800]): return None,"공공 IT 범위 아님"
+    # For global sources, only explicit job location in Korea is valid; a Korean filtered list is not enough.
+    if src.get("global") and not KR.search(location): return None,"한국 근무 미확인"
+    if location and not KR.search(location) and re.search(r"United States|Japan|Singapore|Germany|Bangalore|London|Tokyo|Taiwan|China|Australia",location,re.I):
+        return None,"해외 근무"
+    if src.get("portal") and not company: return None,"실제 채용 기업 미확인"
+    company=company or src["company"]
+    if location and KR.search(location) and not METRO.search(location) and not (src.get("large") or src.get("named") or src.get("global") or src.get("public")):
+        return None,"중소/규모 미확인 비수도권"
+    fit="상" if STRONG.search(title) or (TECH.search(title) and len(set(x.casefold() for x in STRONG.findall(text[:4000])))>=2) else "중" if TECH.search(title) else "하"
+    if fit=="하" and (src.get("public") or not (src.get("large") or src.get("global") or src.get("named"))): return None,"중 이상 조건 불충족"
+    if re.search(r"2027\s*년?\s*(?:1\s*학기|spring semester).{0,45}(?:재학|enroll)",text,re.I): return None,"2027년 1학기 재학 필수 가능성; 검토"
+    if not deadline:
+        if re.search(r"채용\s*(?:시|완료\s*시)\s*마감|상시\s*(?:채용|모집)|영입\s*종료\s*시",text,re.I): deadline="수시"
+        else:
+            m=re.search(r"(?:마감(?:일|일시)?|접수\s*종료|deadline|closing date)\s*[:：]?\s*(20\d{2})[./년-]\s*(\d{1,2})[./월-]\s*(\d{1,2})(?:일)?(?:[ T]\s*(\d{1,2}):(\d{2}))?",text,re.I)
+            if m:
+                y,mo,d,hh,mm=m.groups()
+                try: deadline=dt.date(int(y),int(mo),int(d)).isoformat()+(f"T{int(hh):02}:{int(mm):02}" if hh is not None else "")
+                except ValueError: pass
+    end,note=deadline_serial(deadline)
+    if isinstance(end,(int,float)):
+        day=deadline_serial(now().date().isoformat())[0]
+        if end<day: return None,"마감 날짜 경과"
+    label=title+" "+str(employment)
+    kind="인턴" if re.search(r"인턴|\bintern",label,re.I) else "어시스턴트" if re.search(r"어시스턴트|\bassistant",title,re.I) else "계약직" if re.search(r"계약직|contract",label,re.I) else "정규직" if re.search(r"정규직|full.time|permanent",label,re.I) else "미확인"
+    uid=employer_key(company)+"-"+hashlib.sha256((canonical(url)+"|"+key(title)).encode()).hexdigest()[:16]
+    # The board entry/official posting is not equivalent to tested submission.
+    # For a platform listing the URL belongs in source history, never official URL.
+    row=[uid,company,str(number or ""),title,url if official else "",now().date().isoformat(),str(posted or ""),
+         stamp() if apply_evidence else "",end,"접수중" if apply_evidence else "미확인",kind,
+         evidence(title+" "+text,""),location or "미확인",role_excerpt(text),fit,"미확인",
+         "우대 문구 확인" if re.search(r"장애인.{0,25}우대|disabilities.{0,80}encouraged",text,re.I) else "미확인",
+         ("공식 목록/API 확인" if official else "외부 상세 확인")+"; "+("접수 양식 확인" if apply_evidence else "실시간 제출 미확인")+"; 적합도 잠정; "+note,
+         "요일별 심층 Python | "+src["company"]+" | "+url]
+    return row,"후보"
+
+def same_or_suspect(a,b):
+    # Existing IDs are kept; equal URL/number plus title, or company+title, is a
+    # conservative duplicate/suspect. Different roles under one bulk recruitment are separate.
+    get=lambda r,i: str(r[i] or "") if len(r)>i else ""
+    if get(a,0) and get(a,0)==get(b,0): return True
+    ta,tb=key(get(a,3)),key(get(b,3))
+    equal_role=bool(ta and ta==tb)
+    company=employer_key(get(a,1))==employer_key(get(b,1))
+    if company and equal_role: return True
+    if equal_role and get(a,4) and get(b,4) and canonical(get(a,4))==canonical(get(b,4)): return True
+    if company and get(a,2) and get(a,2)==get(b,2) and equal_role: return True
+    # External URL may appear only in history S, not E.
+    for url,other in ((get(a,4),b),(get(b,4),a)):
+        if equal_role and url and url in get(other,18): return True
+    return False
+
+class DeepSheet(Sheet):
+    def __init__(self):
+        super().__init__()
+        cov=self.read(COVER,"A1:T1000")
+        if cov[0][:8] != ["출처","마지막 시도 KST","마지막 성공 KST","검색 상태","연속 실패","발견 수","상세 검증 수","실패 이유"]:
+            raise RuntimeError("coverage header mismatch")
+        if self.read(HISTORY,"A1:I1")[0][:3] != ["실행 KST","자동화","출처"]:
+            raise RuntimeError("history header mismatch")
+        self.groups=self.deep_rows(cov)
+    @staticmethod
+    def deep_rows(cov):
+        return {r[0]:(i,r) for i,r in enumerate(cov,1) if i>=28 and len(r)>9 and r[8]=="요일별 심층"}
+    def save(self,row):
+        rows=self.read(DB,"A:S")
+        if any(same_or_suspect(r,row) for r in rows[1:]): return False
+        self.append_verified(DB,"A:S",row)
+        return True
+    def record_source(self,src,result,group_results,expected):
+        # Fresh row lookup by name+deep scope, never a fixed row number or shared daily row.
+        cov=self.deep_rows(self.read(COVER,"A1:T1000"))
+        if src["group"] not in cov: raise RuntimeError("deep coverage source missing")
+        i,prev=cov[src["group"]]
+        done=len(group_results)==expected and all(r["status"]=="검색 성공" for r in group_results)
+        failed=all(r["status"]=="접근 실패" for r in group_results) and len(group_results)==expected
+        status="검색 성공" if done else "접근 실패" if failed else "부분 확인"
+        t=stamp()
+        found=sum(r["found"] for r in group_results) if all(isinstance(r["found"],int) for r in group_results) else "미확인"
+        details=sum(r["details"] for r in group_results) if all(isinstance(r["details"],int) for r in group_results) else "미확인"
+        # Only complete group success updates C and resets failure count. Preserve C otherwise.
+        old_fail=prev[4] if len(prev)>4 else ""
+        count=0 if done else (int(old_fail)+1 if failed and isinstance(old_fail,(int,float)) and prev[3]=="접근 실패" else 1 if failed and prev[3]=="검색 성공" else "미확인")
+        summary=f"실행 범위 {len(group_results)}/{expected}; "+ " | ".join(f"{r['company']}: {r['status']}, 발견 {r['found']}, 저장 {r['saved']}; {r['reason']}" for r in group_results)
+        # Only B:H, no formula/metadata columns. No raw DB response in logs.
+        vals=[t,prev[2] if len(prev)>2 else "",status,count,found,details,summary[:3500]]
+        if done: vals[1]=t
+        updates=[{"range":f"'{COVER}'!B{i}","values":[[t]]},
+                 {"range":f"'{COVER}'!D{i}:H{i}","values":[vals[2:]]}]
+        if done: updates.append({"range":f"'{COVER}'!C{i}","values":[[t]]})
+        self.api.values().batchUpdate(spreadsheetId=self.id,body={"valueInputOption":"RAW","data":updates}).execute(num_retries=0)
+        check=self.read(COVER,f"A{i}:H{i}")[0]
+        if [x if x is not None else "" for x in check] != [x if x is not None else "" for x in [src["group"],*vals]]: raise RuntimeError("coverage readback mismatch")
+        hr=[t,TASK,src["group"]+" / "+src["company"],result["status"],result["reason"],count,
+            result["found"],result["details"],f"Python 신규 저장·재조회 {result['saved']}건; 중복/의심 {result['duplicates']}건"]
+        self.append_verified(HISTORY,"A:I",hr)
+
+def greenhouse_jobs(src):
+    raw,_=read_http("https://boards-api.greenhouse.io/v1/boards/"+urllib.parse.quote(src["greenhouse"],safe="")+"/jobs?content=true","application/json")
+    d=json.loads(raw)
+    jobs=d.get("jobs"); total=d.get("meta",{}).get("total")
+    if not isinstance(jobs,list): raise RuntimeError("unexpected Greenhouse schema")
+    result=[]
+    for j in jobs:
+        url=j.get("absolute_url",""); title=j.get("title","")
+        if not url or not title or not re.search(src["detail"],url,re.I): continue
+        result.append((url,title,{"text":clean_html(j.get("content","")), "company":src["company"],"location":(j.get("location") or {}).get("name",""),"number":str(j.get("id","")),"official":True}))
+    return result, total==len(jobs)==len(result)
+
+def browser_page(url,max_pages=1):
+    from playwright.sync_api import sync_playwright
+    with sync_playwright() as p:
+        exe=os.getenv("CHROMIUM_PATH")
+        with p.chromium.launch(headless=True,**({"executable_path":exe} if exe else {})) as b:
+            page=b.new_page()
+            res=page.goto(url,wait_until="domcontentloaded",timeout=18000)
+            if res and res.status>=400: raise RuntimeError("browser HTTP "+str(res.status))
+            out=[]; html=""; signatures=set()
+            for _ in range(max_pages):
+                page.wait_for_timeout(900)
+                html=page.content()
+                chunk=page.locator("a[href]").evaluate_all("(els) => els.map(e => [e.href, (e.innerText||'').trim()])")
+                signature=tuple(sorted(a[0] for a in chunk))
+                if signature in signatures: break
+                signatures.add(signature); out.extend(chunk)
+                nxt=page.get_by_role("button",name=re.compile(r"^(다음|더 보기|더보기|Next|Load more)$",re.I)).first
+                if nxt.count()==0: nxt=page.get_by_role("link",name=re.compile(r"^(다음|더 보기|더보기|Next|Load more)$",re.I)).first
+                if nxt.count()==0 or not nxt.is_visible() or not nxt.is_enabled(): break
+                nxt.click(timeout=4000)
+            h=HTML(); h.feed(html); h.links=out
+            return h
+
+def source_listing(src,args):
+    errors=[]
+    if src.get("greenhouse"):
+        try:
+            items,complete=greenhouse_jobs(src)
+            return items,complete,[],True
+        except Exception as exc: errors.append("Greenhouse "+type(exc).__name__)
+    raw=[]; loaded=False
+    try:
+        h=get_page(src["url"]); raw.extend(h.links); loaded=True
+    except Exception as exc: errors.append("HTTP "+type(exc).__name__)
+    # Render JS when requested; when HTTP already has job links still take bounded
+    # pages, and never claim complete based on a generic Next button.
+    if args.browser:
+        try:
+            h=browser_page(src["url"],args.max_pages); raw.extend(h.links); loaded=True
+        except Exception as exc: errors.append("Browser "+type(exc).__name__)
+    found=[(u,l,None) for u,l in links(src,raw) if not POSTING.fullmatch(l)]
+    return found,False,errors,loaded
+
+def detail_fields(src,url,label,args):
+    try: h=get_page(url)
+    except Exception:
+        if not args.browser: raise
+        h=browser_page(url)
+    j=next(structured(h.jsonld),{})
+    if args.browser and not j and len(norm(" ".join(h.body)))<350:
+        h=browser_page(url); j=next(structured(h.jsonld),{})
+    title=norm(str(j.get("title") or next((v for v in h.h1 if v and not POSTING.fullmatch(v)),label)))
+    desc=clean_html(j.get("description")) or "\n".join(h.body)
+    org=j.get("hiringOrganization",{})
+    company=org.get("name","") if isinstance(org,dict) else ""
+    if src.get("shared") and employer_key(company)!=employer_key(src["company"]): return title,None
+    if not src.get("portal"): company=src["company"]
+    if not j and (len(norm(desc))<180 or not TECH.search(title+" "+label)): raise RuntimeError("detail unavailable")
+    jid=j.get("identifier",{})
+    number=jid.get("value","") if isinstance(jid,dict) else jid
+    if not number:
+        q=urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)
+        number=next((q[k][0] for k in ("annoId","id","jobId","rec_idx","recruitId") if k in q),"")
+        if not number: number=urllib.parse.urlsplit(url).path.rstrip("/").split("/")[-1]
+    return title,dict(text=desc,company=company,location=location_of(j) or location_text(desc),
+                      number=number,posted=j.get("datePosted",""),deadline=j.get("validThrough"),
+                      employment=j.get("employmentType",""),official=not src.get("portal") or bool(src.get("public")))
+
+def collect_source(src,args,sheet=None):
+    found=details=saved=duplicates=0; candidates=[]; review=[]; store_error=False
+    items,complete,errors,loaded=source_listing(src,args)
+    # New lists first. Prior confirmed rows are not opened again when the list
+    # itself identifies the same public URL with the same title.
+    existing=sheet.read(DB,"A:S")[1:] if sheet else []
+    for url,label,info in items[:args.max_details]:
+        if not TECH.search(label) and not JUNIOR.search(label) and info is None:
+            continue
+        if info is None and any(len(r)>4 and r[4] and canonical(str(r[4]))==canonical(url) and key(r[3])==key(label) for r in existing):
+            duplicates+=1; continue
+        try:
+            if info is not None: title=label; fields=info
+            else: title,fields=detail_fields(src,url,label,args)
+            if fields is None:
+                review.append({"url":url,"title":label,"reason":"공용 포털 소속 미확인"}); continue
+            details+=1; row,why=row_for(src,url,title,**fields)
+            if not row:
+                review.append({"url":url,"title":title,"reason":why}); continue
+            found+=1; candidates.append(row)
+            if sheet:
+                try:
+                    if sheet.save(row): saved+=1
+                    else: duplicates+=1
+                except Exception as exc:
+                    store_error=True; errors.append("DB 쓰기/재조회 불확실 "+db_error(exc)); break
+        except Exception as exc:
+            errors.append("상세 "+type(exc).__name__)
+            review.append({"url":url,"title":label,"reason":"상세 미확인"})
+            # Preserve clearly technical/junior list evidence as a provisional
+            # candidate even if detail access failed, without inventing employer/location.
+            if not src.get("portal") and not src.get("shared") and TECH.search(label) and JUNIOR.search(label):
+                location=next((m.group(0) for m in KR.finditer(label)), "")
+                row,_=row_for(src,url,label,label,location=location)
+                if row:
+                    row[17]="공식 목록만 확인; 상세/접수/자격 미확인"
+                    found+=1; candidates.append(row)
+                    if sheet:
+                        try:
+                            if sheet.save(row): saved+=1
+                            else: duplicates+=1
+                        except Exception as db_exc:
+                            store_error=True; errors.append("DB 쓰기/재조회 불확실 "+db_error(db_exc)); break
+    total_scanned=len(items)<=args.max_details
+    status="접근 실패" if not loaded else "검색 성공" if complete and total_scanned and not errors and not store_error else "부분 확인"
+    # HTML generic pagination / zero links does NOT prove empty inventory.
+    count=found if items or (complete and loaded) else "미확인"
+    detail_count=details if items or (complete and loaded) else "미확인"
+    reason=f"상세 링크 {len(items)}; 확인 {details}; "+("API 전체 목록 일치" if complete and total_scanned else "목록/필터 전체 미확인")
+    if errors: reason+="; "+" | ".join(dict.fromkeys(errors))[:500]
+    return {"company":src["company"],"group":src["group"],"day":src["day"],"status":status,"found":count,"details":detail_count,
+            "saved":saved,"duplicates":duplicates,"reason":reason,"store_error":store_error,"candidates":candidates,"review":review}
+
+def select_sources(sources,day,source=None,sheet=None):
+    if source:
+        matched=[s for s in sources if s["company"] in source or s["group"] in source]
+        if any(not any(x in (s["company"],s["group"]) for s in matched) for x in source): raise ValueError("unknown source")
+        return matched
+    if day in DAYS: return [s for s in sources if s["day"]==DAYS[day]]
+    if not sheet: raise ValueError("weekend resume needs DB access or explicit --day/--source")
+    prior=sheet.deep_rows(sheet.read(COVER,"A1:T1000"))
+    # Source-level history prevents revisiting already complete constituent sources
+    # within this week's scheduled scope; partial sources may be resumed.
+    history=sheet.read(HISTORY,"A:I")
+    week=now().date()-dt.timedelta(days=now().weekday())
+    complete=set()
+    for r in history[1:]:
+        if len(r)>3 and r[1]==TASK and r[3]=="검색 성공" and isinstance(r[0],str) and r[0][:10]>=week.isoformat():
+            complete.add(r[2])
+    return [s for s in sources if s["group"] in prior and s["group"]+" / "+s["company"] not in complete
+            and (len(prior[s["group"]][1])<4 or prior[s["group"]][1][3]!="검색 성공" or str(prior[s["group"]][1][2])[:10]<week.isoformat())]
+
+def main():
+    ap=argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--day",choices=[*DAYS,"weekend"],default=next((k for k,v in DAYS.items() if v==now().isoweekday()),"weekend"))
+    ap.add_argument("--source",action="append",help="exact configured company or coverage group; overrides day")
+    ap.add_argument("--write",action="store_true")
+    ap.add_argument("--check-db",action="store_true",help="authenticate/read DB only (no writes unless --write)")
+    ap.add_argument("--browser",action="store_true"); ap.add_argument("--max-pages",type=int,default=3); ap.add_argument("--max-details",type=int,default=100)
+    ap.add_argument("--report",default="deep-report.json")
+    args=ap.parse_args()
+    sources=json.loads((ROOT/"deep_sources.json").read_text())
+    if args.max_pages<1 or args.max_details<1: ap.error("positive scan limit required")
+    try:
+        db=DeepSheet() if args.write or args.check_db or (args.day=="weekend" and not args.source) else None
+        selected=select_sources(sources,args.day,args.source,db)
+        if db:
+            missing={x["group"] for x in sources}-set(db.groups)
+            if missing: raise RuntimeError("configured coverage group missing")
+            print("DB header / deep coverage scope / history header verified",flush=True)
+    except Exception as exc:
+        print("초기화 실패: "+db_error(exc),file=sys.stderr); return 2
+    sheet=db if args.write else None
+    reports=[]; grouped=defaultdict(list)
+    expected={s["group"]:sum(t["group"]==s["group"] for t in sources) for s in selected}
+    for s in selected:
+        try:
+            result=collect_source(s,args,sheet); grouped[s["group"]].append(result)
+            if sheet:
+                try: sheet.record_source(s,result,grouped[s["group"]],expected[s["group"]])
+                except Exception as exc:
+                    result["store_error"]=True; result["reason"]+="; 이력 쓰기/재조회 오류 "+db_error(exc)
+        except Exception as exc:
+            result={"company":s["company"],"group":s["group"],"day":s["day"],"status":"실행 오류","found":"미확인","details":"미확인","saved":"미확인","duplicates":0,"reason":db_error(exc),"store_error":True}
+        reports.append(result)
+        Path(args.report).write_text(json.dumps(reports,ensure_ascii=False,indent=2),encoding="utf-8")
+        print(s["company"],result["status"],"found",result["found"],"saved",result["saved"],"detail",result["details"],flush=True)
+    if not selected:
+        Path(args.report).write_text("[]",encoding="utf-8")
+    return 2 if any(r["status"]!="검색 성공" or r.get("store_error") for r in reports) else 0
+if __name__=="__main__": sys.exit(main())

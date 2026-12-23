@@ -1,0 +1,111 @@
+name: Weekday deep job collection
+on:
+  push:
+    branches: ['feature/weekday-deep']
+    paths: ['deep_collector.py', 'deep_sources.json', 'tests/test_deep_collector.py', '.github/workflows/deep-collect.yml']
+  workflow_dispatch:
+    inputs:
+      day:
+        description: 'Optional weekday: mon/tue/wed/thu/fri/weekend (empty = KST today)'
+        type: string
+        default: ''
+      source:
+        description: 'Optional exact company/group; overrides day'
+        type: string
+        default: ''
+      write:
+        description: 'Append actual new candidates and deep coverage/history'
+        type: boolean
+        default: false
+  schedule:
+    - cron: '0 2 * * *' # 11:00 KST, weekend recovery
+permissions:
+  contents: read
+concurrency:
+  group: core-job-collector
+  cancel-in-progress: false
+jobs:
+  source-smoke:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        source: ['SAP 한국', '네이버웹툰', '몰로코', '잡알리오', '한국수자원공사', '링커리어', '슈퍼루키']
+    env:
+      SOURCE: ${{ matrix.source }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements.txt
+      - run: python -m unittest discover -s tests -v
+      - run: playwright install chromium
+      - run: python deep_collector.py --source "$SOURCE" --browser --max-pages 2 --max-details 30 --report deep-report.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: weekday-smoke-${{ strategy.job-index }}
+          path: deep-report.json
+          if-no-files-found: warn
+  db-integration:
+    # Explicit one-shot marker on development branch; no synthetic DB data.
+    if: github.event_name == 'push' && contains(github.event.head_commit.message, '[deep-db-smoke]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+      SPREADSHEET_ID: ${{ secrets.SPREADSHEET_ID }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements.txt
+      - run: python -m unittest discover -s tests -v
+      - run: python deep_collector.py --source 몰로코 --write --report deep-db-smoke.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: weekday-db-smoke
+          path: deep-db-smoke.json
+          if-no-files-found: warn
+  collect:
+    if: github.event_name != 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+      SPREADSHEET_ID: ${{ secrets.SPREADSHEET_ID }}
+      ENABLE_DEEP_WRITES: ${{ vars.ENABLE_DEEP_WRITES }}
+      REQUESTED_DAY: ${{ inputs.day }}
+      REQUESTED_SOURCE: ${{ inputs.source }}
+      MANUAL_WRITE: ${{ inputs.write }}
+      EVENT_NAME: ${{ github.event_name }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements.txt
+      - run: python -m unittest discover -s tests -v
+      - run: playwright install --with-deps chromium
+      - name: Discover and persist by source
+        shell: bash
+        run: |
+          args=(--browser --report deep-report.json)
+          if [[ -n "$REQUESTED_DAY" ]]; then args+=(--day "$REQUESTED_DAY"); fi
+          if [[ -n "$REQUESTED_SOURCE" ]]; then args+=(--source "$REQUESTED_SOURCE"); fi
+          if [[ "$EVENT_NAME" == "workflow_dispatch" && "$MANUAL_WRITE" == "true" ]] || [[ "$EVENT_NAME" == "schedule" && "$ENABLE_DEEP_WRITES" == "true" ]]; then
+            args+=(--write)
+          fi
+          python deep_collector.py "${args[@]}"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: weekday-deep-report
+          path: deep-report.json
+          if-no-files-found: warn
