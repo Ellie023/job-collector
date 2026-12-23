@@ -42,8 +42,6 @@ def months_experience(value):
 DEGREE=re.compile(r"(?:석사|박사)\s*(?:학위)?\s*(?:이상|필수|소지자)|(?:master.s|doctoral|PhD)\s+(?:degree\s+)?required",re.I)
 CLOSED=re.compile(r"마감된 공고|마감되었습니다|접수가 종료|채용이 종료|no longer accepting|position is closed",re.I)
 BLOCKED=re.compile(r"Sorry, you have been blocked|Access Denied|Attention Required!|captcha challenge",re.I)
-KOR_LOC=re.compile(r"서울|경기|인천|수도권|재택|성남|판교|과천|수원|부천|고양|용인|안양|광명|하남|김포")
-CORE=set(x["company"] for x in json.loads((Path(__file__).parent/"sources.json").read_text()))
 class Page(HTML):
     def __init__(self):
         super().__init__(); self.meta={}; self.onclick=[]; self.headings=[]; self.heading=None; self.jobkorea_items=[]; self._recruit_item=None; self._item_depth=0; self._item_span=None
@@ -238,11 +236,11 @@ def classify_detail(src,url,label,page):
         qual=qual or pick_text(body,r"자격요건\s+",r"우대사항|상세 정보 더 보기|마감일|기술 스택",800)
         locobj=job.get("jobLocation") or []
         if isinstance(locobj,dict):locobj=[locobj]
-        addresses=[x.get("address",{}) for x in locobj if isinstance(x,dict)]
+        addresses=[x.get("address",{}) for x in locobj if isinstance(x,dict)] if isinstance(locobj,list) else []
         addresses=[x for x in addresses if isinstance(x,dict)]
-        foreign=[a for a in addresses if a.get("addressCountry") and str(a["addressCountry"]).upper() not in ("KR","KOR","KOREA","SOUTH KOREA","REPUBLIC OF KOREA","한국","대한민국")]
+        foreign=[a for a in addresses if eligibility.address_country(a) and eligibility.address_country(a) not in eligibility.KOREA]
         if addresses and len(foreign)==len(addresses):return None,"해외 근무 제외"
-        loc=loc or (jobkorea_location(page,[a for a in addresses if a not in foreign]) if key=="jobkorea" else "; ".join(norm(str(a.get("addressRegion",""))+" "+str(a.get("addressLocality",""))) for a in addresses if a not in foreign).strip("; "))
+        loc=loc or (jobkorea_location(page,[a for a in addresses if a not in foreign]) if key=="jobkorea" else "; ".join(dict.fromkeys(place for a in addresses if a not in foreign and (place:=eligibility.address_text(a)))))
         kinds=job.get("employmentType") or ""
         kind=kind or ", ".join(str(x) for x in kinds) if isinstance(kinds,list) else kind or str(kinds)
         kind={"FULL_TIME":"정규직","INTERN":"인턴","CONTRACTOR":"계약직","TEMPORARY":"기간제"}.get(kind,kind)
@@ -266,6 +264,8 @@ def classify_detail(src,url,label,page):
         kind=kind or pick_text(body,r"(?:고용형태|근무형태)\s+",r"경력|급여|지원자격|근무시간",70)
         if not date:date=date_from(pick_text(body,r"마감일\s+",r"접수방법|근무지역|기업정보",70))
     if key=="jasoseol":date=job_identity.jasoseol_deadline(body) or job_identity.jasoseol_clock(date)
+    if eligibility.fixed_term(title,job.get("description"),jd) and not re.search(r"인턴|\bintern(?:ship)?\b",title+" "+kind,re.I):
+        kind="계약직"
     evidence=norm(" ".join([title,jd,qual,kind]))
     if CLOSED.search(evidence) or CLOSED.search(body[max(0,body.find(title)):max(0,body.find(title))+350]):return None,"마감 표시"
     if not (TECH.search(title) or TECH_EXTRA.search(title) or (key=="kead" and (TECH.search(jd) or TECH_EXTRA.search(jd)))):return None,"기술 직무 근거 부족"
@@ -273,7 +273,7 @@ def classify_detail(src,url,label,page):
     if NO_TECH.search(title) and not (STRONG.search(title+" "+jd) or TECH_EXTRA.search(title)):return None,"비기술 업무"
     if DEGREE.search(title) or DEGREE.search(qual):return None,"석박사 필수 또는 자격 재검토"
     if experience_conflict(title+" "+qual):return None,"경력 필수 또는 상충"
-    limit,doubt=eligibility.graduation_check(title,job.get("description"),jd,qual)
+    limit,doubt=eligibility.strictest(eligibility.graduation_check(title,job.get("description"),jd,qual),eligibility.experience_check(title,job.get("description"),jd,qual))
     if limit=="제외":return None,doubt
     if not JUNIOR_EVIDENCE.search(evidence) and not ("관계없음" in qual or "경력 관계없음" in body[:3200]):
         return None,"신입 허용 근거 부족"
@@ -282,8 +282,8 @@ def classify_detail(src,url,label,page):
     elif DISABILITY.search(title+" "+qual+" "+jd):disabled="우대/전형 문구 확인"
     elif key=="kead":disabled="장애인 채용 경로; 전형 세부 미확인"
     if src["disability"] and disabled=="미확인":return None,"장애인 전형 근거 부족"
-    if loc and not KOR_LOC.search(loc) and company not in CORE:
-        return None,"수도권/재택 외 근무지: 기업 규모 확인 필요"
+    region=eligibility.region_check(loc,company,eligibility.company_size(body))
+    if region[0]=="제외":return None,region[1]
     deadline,note=deadline_serial(date)
     if isinstance(deadline,(int,float)):
         today=deadline_serial(now().date().isoformat())[0]
@@ -292,7 +292,7 @@ def classify_detail(src,url,label,page):
     if not number: number=hashlib.sha256(url.encode()).hexdigest()[:16]
     fit="상" if STRONG.search(title+" "+jd) else "중"
     # Platform posting dates are not employer official dates.
-    return [key+"-"+number,company,number,title,url if src["official"] else "미확인",now().date().isoformat(),posted if src["official"] else "","",deadline,"미확인",kind or "미확인",qual[:650] or "신입 허용 근거 확인; 세부 자격 미확인",loc or "미확인",jd[:850] or title,fit,"미확인",disabled,"외부/공식 상세 확인; 잠정 적합도; 실제 접수 미확인; "+note,"Python "+src["name"]+"; "+url+(" ; 플랫폼 게시일 "+posted if posted and not src["official"] else "")],doubt
+    return [key+"-"+number,company,number,title,url if src["official"] else "미확인",now().date().isoformat(),posted if src["official"] else "","",deadline,"미확인",kind or "미확인",qual[:650] or "신입 허용 근거 확인; 세부 자격 미확인",loc or "미확인",jd[:850] or title,fit,"미확인",disabled,"외부/공식 상세 확인; 잠정 적합도; 실제 접수 미확인; "+note,"Python "+src["name"]+"; "+url+(" ; 플랫폼 게시일 "+posted if posted and not src["official"] else "")],doubt or region[1]
 
 @lru_cache(maxsize=1)
 def identity_sources():return sources()

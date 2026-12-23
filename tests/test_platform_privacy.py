@@ -21,7 +21,11 @@ class LocationTests(unittest.TestCase):
         self.assertFalse(e);self.assertEqual(r[12],"서울 송파구 가상로 12")
     def test_province_excluded(self):
         r,e=self.classify(self.p(self.addr("부산 해운대구 가상로 12")))
-        self.assertIsNone(r);self.assertIn("수도권/재택 외",e)
+        self.assertTrue(r);self.assertIn("기업 규모 확인",e) # held for review, not saved
+    def test_province_by_company_size(self):
+        for size,saved,reason in (("중소기업, 주식회사",False,"중소기업"),("중견기업, 주식회사",True,""),("대기업",True,"")):
+            r,e=self.classify(self.p(self.addr("부산 해운대구 가상로 12"),"<dl><dt>기업형태</dt><dd>"+size+"</dd></dl>"))
+            self.assertEqual(bool(r),saved,size);self.assertIn(reason,e);self.assertEqual(bool(e),not saved)
     def test_multiple_work_locations(self):
         r,e=self.classify(self.p([self.addr("부산 해운대구 가상로 12"),self.addr("경기 성남시 가상로 1"),self.addr("경기 성남시 가상로 1")]))
         self.assertFalse(e);self.assertEqual(r[12],"부산 해운대구 가상로 12; 경기 성남시 가상로 1")

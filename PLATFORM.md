@@ -69,6 +69,7 @@ GitHub Actions: Platform and public IT job collection. 예약은 06:30 KST, 처�
 
 ## 근무지·공개 보고서 보호 (PR #3 후속)
 - 잡코리아 실제 상세 응답 3개를 HTTP 200으로 읽고 JobPosting의 jobLocation.address.streetAddress만 제공하는 구조를 확인. 기존 region/locality-only 추출의 누락을 보완한다. 근무지주소 RecruitmentItem을 보조 근거로 사용하되 회사 주소와 일반 본문에서 지명을 임의로 추정하지 않는다. 복수 근무지는 중복 없이 보존하며 기존 수도권 필터는 유지.
+- 근무지 기준(모든 수집기 공통, `eligibility.region_check`): 수도권 밖 공고는 대기업·중견기업과 직접 지정한 수집 대상 기업만 저장한다. 중소기업은 제외하고, 기업 규모를 알 수 없으면 "공고 검토 대기"로 보낸다. 규모는 상세 화면의 기업형태·기업구분·기업규모 표기만 근거로 한다.
 - 공개 Actions 로그 및 Summary는 출처/상태/건수/오류 유형만 남긴다. 원문 후보, URL, 자격요건, 유사 공고 검토 상세는 출력하지 않는다. 공개 수동 workflow의 상세 URL 입력은 제거(로컬 CLI 옵션은 유지).
 - 복구 전용 artifact는 platform-recovery.enc(Fernet 인증 암호화), 각 레코드는 name/write_enabled/pending/seen만 포함. 원문 포함 로컬 platform-report.json은 업로드하지 않고 작업 후 삭제. 암호화 키가 없으면 dry-run은 계속하되 artifact 없음, 쓰기 모드는 DB 초기화 전에 종료코드 3. 키가 잘못되거나 최신 encrypted checkpoint 인증/스키마 검증 실패 시 쓰기 중단. 이전 평문 artifact는 자동 복원하지 않는다(필요한 경우 소유자가 안전한 환경에서 별도 검토).
 - GitHub Settings → Secrets and variables → Actions → New repository secret에서 REPORT_ENCRYPTION_KEY 등록. Fernet.generate_key()로 생성한 URL-safe base64 32-byte 키를 로컬에서 안전하게 생성하여 등록한다. 키를 공개 로그/코드/채팅에 공유하지 말 것. 복구 기간 동안 같은 키를 유지하고 안전하게 백업; 키를 교체하면 이전 artifact의 복호화는 불가능하다. 키가 없을 때는 예약 쓰기 변수를 켜지 않는다.
