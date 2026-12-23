@@ -191,6 +191,24 @@ class ListingTests(unittest.TestCase):
         self.assertEqual((len(items), complete, loaded), (1, False, True)); self.assertTrue(errors)
 
 
+class SmokeTests(unittest.TestCase):
+    def test_storage_smoke_saves_once_and_caps(self):
+        import db_smoke
+        class DB:  # no record_source: the smoke test must not use it
+            rows = [d.HEAD] if hasattr(d, "HEAD") else [[""] * 19]
+            def __init__(self): self.rows = list(self.rows)
+            def read(self, tab, rng): return self.rows
+            def save(self, row):
+                if any(d.same_or_suspect(r, row) for r in self.rows[1:]): return False
+                self.rows.append(row); return True
+        s = src("몰로코")
+        def items(n): return [(f"https://job-boards.greenhouse.io/moloco/jobs/{i}", f"Software Engineer Intern {'abcdefghijklmnop'[i]*4}", dict(text="server development", location="Seoul", company="몰로코", number=str(i))) for i in range(n)]
+        with patch.object(d, "source_listing", return_value=(items(1), True, [], True)):
+            db = DB(); self.assertEqual(db_smoke.run(s, args(), db), 0); self.assertEqual(len(db.rows), 2)
+        with patch.object(d, "source_listing", return_value=(items(11), True, [], True)):
+            db = DB(); self.assertEqual(db_smoke.run(s, args(), db), 1); self.assertEqual(len(db.rows), 1)
+
+
 @unittest.skipUnless(os.getenv("CHROMIUM_PATH"), "real browser test; set CHROMIUM_PATH")
 class BrowserTests(unittest.TestCase):
     def test_script_rendered_numbered_pager(self):

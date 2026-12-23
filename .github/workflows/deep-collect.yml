@@ -2,7 +2,7 @@ name: Weekday deep job collection
 on:
   push:
     branches: ['feature/weekday-deep', 'fix/weekday-source-coverage']
-    paths: ['deep_collector.py', 'deep_adapters.py', 'deep_sources.json', 'tests/test_deep_collector.py', 'tests/test_deep_adapters.py', '.github/workflows/deep-collect.yml']
+    paths: ['deep_collector.py', 'deep_adapters.py', 'db_smoke.py', 'deep_sources.json', 'tests/test_deep_collector.py', 'tests/test_deep_adapters.py', '.github/workflows/deep-collect.yml']
   workflow_dispatch:
     inputs:
       day:
@@ -27,7 +27,7 @@ concurrency:
 jobs:
   source-audit:
     # Read-only listing check of all sources from the runner's own network. No secrets.
-    if: github.event_name == 'push'
+    if: github.event_name == 'push' && !contains(github.event.head_commit.message, '[deep-db-smoke]')
     runs-on: ubuntu-latest
     timeout-minutes: 60
     strategy:
@@ -68,13 +68,9 @@ jobs:
           python-version: '3.12'
       - run: pip install -r requirements.txt
       - run: python -m unittest discover -s tests -v
-      - run: python deep_collector.py --source 몰로코 --write --report deep-db-smoke.json
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: weekday-db-smoke
-          path: deep-db-smoke.json
-          if-no-files-found: warn
+      - run: playwright install --with-deps chromium
+      # Job DB only; coverage and history sheets are not updated.
+      - run: python db_smoke.py 스마일게이트
   collect:
     if: github.event_name != 'push'
     runs-on: ubuntu-latest
