@@ -330,10 +330,11 @@ def collect(src, args, sheet):
             text=job.get("description") or "\n".join(page.body)
             # English years of experience only from the posting itself, not from a whole page.
             limit,why=eligibility.strictest(eligibility.graduation_check(title,text),eligibility.experience_check(row[3],job.get("description"))) if row else ("","")
-            if row and (row[14]=="하" or business_only(row[3])):
-                # Assistant, contract, marketing or sales work: counted, never stored.
-                nontech+=1; limit,why="제외","비기술 직무"
-            elif row and not read:
+            if row and business_only(row[3]):
+                # Policy: general assistant/contract work is kept as a low-fit extra; other business roles are not.
+                if GENERAL.search(row[3]) or row[10]=="계약직": row[14]="하"
+                else: nontech+=1; limit,why="제외","비기술 직무"
+            if row and not read and limit!="제외":
                 unread+=1
                 if not limit: limit,why="검토","상세 본문 미확인"
             if limit:

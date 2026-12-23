@@ -60,14 +60,17 @@ class CoreListing(unittest.TestCase):
         r = self.run_source([job()], detail=f"<h1>백엔드 개발자</h1><p>{BODY}</p><p>지원자격: 2026년 8월 졸업예정자</p>")
         self.assertEqual(r["found"], 0)
 
-    def test_nontechnical_assistant_is_counted_not_stored(self):
-        title = "토스쇼핑 셀러 정책 검토 지원 어시스턴트"
-        for detail in (f"<h1>{title}</h1><p>{BODY}</p>", "<div id=root></div>"):
-            sheet = Mock()
-            r = self.run_source([job(title=title, career="", kind="단기계약직")], detail=detail, sheet=sheet)
-            self.assertEqual((r["status"], r["found"], r["nontech"]), ("검색 성공", 0, 1))
-            self.assertIn("비기술 제외 1건", r["reason"])
-            sheet.save.assert_not_called(); sheet.hold.assert_not_called()
+    def test_nontechnical_assistant_is_saved_as_low_fit(self):
+        for title in ("토스쇼핑 셀러 정책 검토 지원 어시스턴트", "세일즈 어시스턴트", "클라우드 마케팅 어시스턴트"):
+            sheet = Mock(); sheet.save.return_value = True
+            r = self.run_source([job(title=title, career="", kind="계약직")], detail=f"<h1>{title}</h1><p>{BODY}</p>", sheet=sheet)
+            self.assertEqual((r["found"], r["nontech"], r["saved"], r["candidates"][0][14]), (1, 0, 1, "하"), title)
+
+    def test_unread_nontechnical_assistant_is_held(self):
+        sheet = Mock()
+        r = self.run_source([job(title="세일즈 어시스턴트", career="", kind="계약직")], detail="<div id=root></div>", sheet=sheet)
+        self.assertEqual((r["status"], r["found"]), ("부분 확인", 0))
+        sheet.save.assert_not_called(); sheet.hold.assert_called_once()
 
     def test_business_titles(self):
         for title in ("[NAVER CLOUD] 금융 클라우드 사업기획 및 B2B 마케팅 지원 (체험형 인턴)", "클라우드 영업 신입", "AI 사업 개발 인턴",
@@ -92,7 +95,7 @@ class CoreListing(unittest.TestCase):
         listing = html('<a href="/jobs/1">운영지원 어시스턴트</a>')
         with patch.object(c, "fetch", side_effect=[listing, html("<h1>운영지원 어시스턴트</h1>")]), patch.object(c.time, "sleep"):
             r = c.collect(source("가비아"), ARGS, None)
-        self.assertEqual((r["found"], r["nontech"]), (0, 1))
+        self.assertEqual((r["found"], r["nontech"], r["candidates"][0][14]), (1, 0, "하"))
 
     def test_statuses(self):
         self.assertEqual(self.run_source([], True)["status"], "검색 성공")
