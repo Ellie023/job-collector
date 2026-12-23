@@ -250,6 +250,44 @@ class RepairTests(unittest.TestCase):
         with patch("deadline_recheck.source_search",lambda src,*a,**k:([],{"source":src["company"],"status":"검색 성공","reason":"","dated":0})):
             stats=run(Fake(),NOW,listings=Listings(lambda url,hosts:{}))
         self.assertEqual((stats["due"],stats["complete"]),(0,True))
+    def saramin_job(self,number,day,hour=23,minute=59,level="1",close="1",company="(주)테스트",active=1):
+        stamp=int(dt.datetime(2026,12,day,hour,minute,tzinfo=KST).timestamp())
+        return {"id":str(number),"active":active,"expiration-timestamp":str(stamp),"close-type":{"code":close,"name":"접수마감일"},
+                "company":{"detail":{"name":company}},"position":{"title":"백엔드 &amp; 서버 개발","location":{"code":"101010","name":"서울 &gt; 강남구"},
+                "job-type":{"code":"1","name":"정규직"},"experience-level":{"code":level,"name":"신입","min":0,"max":0}}}
+    def test_saramin_api_window(self):
+        pages=[[self.saramin_job(1,24),self.saramin_job(2,24,level="2"),self.saramin_job(3,25,close="2")],[self.saramin_job(4,26),self.saramin_job(5,30)]]
+        urls=[]
+        def get(url):
+            urls.append(url); return {"jobs":{"count":3,"start":len(urls)-1,"total":"900","job":pages[len(urls)-1]}}
+        with patch.dict(os.environ,{"SARAMIN_API_KEY":"SECRET"}), patch("deadline_sources.time.sleep"):
+            jobs,complete=ds.saramin(get,"사람인",dt.date(2026,12,24))
+        self.assertTrue(complete); self.assertEqual(len(urls),2)
+        by={j["_id"]:j for j in jobs}
+        self.assertEqual(sorted(by),["1","2","3","4"])
+        self.assertEqual((by["1"]["validThrough"],by["1"]["title"],by["1"]["_entry"]),("2026-12-24T23:59:00+09:00","백엔드 & 서버 개발",True))
+        self.assertFalse(by["2"]["_entry"]); self.assertIsNone(by["3"]["validThrough"]); self.assertTrue(all(j["labelOnly"] for j in jobs))
+    def test_saramin_api_never_claims_unordered_or_failed_lists(self):
+        with patch.dict(os.environ,{"SARAMIN_API_KEY":"SECRET"}):
+            jobs,complete=ds.saramin(lambda url:{"jobs":{"total":"9","job":[self.saramin_job(1,25),self.saramin_job(2,24)]}},"사람인",dt.date(2026,12,24))
+            self.assertFalse(complete)
+            for body,text in (({"code":2,"message":"x"},"API 키 무효"),({"result":{"code":4}},"일일 호출 한도 초과")):
+                with self.assertRaisesRegex(ds.ListingError,text): ds.saramin(lambda url:body,"사람인")
+            def denied(url,hosts): raise urllib.error.HTTPError(url,403,url,{},None)
+            self.assertNotIn("SECRET",str(Listings(denied).load("사람인")))
+        with patch.dict(os.environ,{},clear=True):
+            self.assertEqual(Listings(lambda *a:1/0).load("사람인"),([],False,"목록 API 키 미등록"))
+    def test_saramin_api_covers_unreachable_page(self):
+        today=dt.datetime.now(KST)
+        job=self.saramin_job(55672473,24,company="(주)이너버스")
+        job["expiration-timestamp"]=str(int((today+dt.timedelta(days=1)).timestamp()))
+        row=pad(["id","이너버스","55672473","백엔드 개발(신입)"]);row[18]="https://m.saramin.co.kr/job-search/view?rec_idx=55672473"
+        def down(url,hosts): raise urllib.error.URLError("reset")
+        listing=Listings(lambda url,hosts:{"jobs":{"total":"1","job":[job]}})
+        with patch.dict(os.environ,{"SARAMIN_API_KEY":"SECRET"}):
+            self.assertEqual(len(revisit_auxiliary(row,down,listings=listing)[1]),1)
+            row[1]="다른회사"
+            self.assertEqual(revisit_auxiliary(row,down,listings=listing)[1:],([],["사람인: 연결 실패"]))
     def test_wanted_closed_phrase(self):
         self.assertTrue(posting_closed(page_of("<p>해당 공고는 마감된 공고입니다.</p>")))
     def test_mixed_employment_types_are_rechecked(self):

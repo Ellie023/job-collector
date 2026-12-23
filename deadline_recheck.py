@@ -607,6 +607,14 @@ def revisit_auxiliary(row,fetch=fetch_page,browser=None,listings=None):
                 evidence=auxiliary_deadline(page,final,row)
             confirmed.append((name,*evidence))
         except Exception as exc:
+            # The official API can still confirm the posting when its page is unreachable.
+            if name=="사람인" and listings and not isinstance(exc,AuditError):
+                number=platform_identity(name,url)[1]
+                job=next((j for j in listings.load(name)[0] if j["_id"]==number),None)
+                parsed=parse_deadline(job["validThrough"]) if job else None
+                if parsed and company_names(job["hiringOrganization"]["name"])&company_names(row[1]):
+                    confirmed.append((name,parsed,normalized_title(job["title"])==normalized_title(str(row[3])),False,job["jobStatus"]=="closed"))
+                    continue
             failures.append(name+": "+reason(exc))
     return len(links),confirmed,failures
 
@@ -618,7 +626,7 @@ def source_search(src, current, platform=False, key="", limit=8, fetch=fetch_pag
         if not api_error:
             results=[(j["url"],j) for j in jobs if j["_entry"] is not False and date_in_window(j["validThrough"],current.date())]
             return results, {"source":name,"status":"검색 성공" if complete else "부분 확인","links":len(jobs),"checked":len(jobs),
-                             "dated":len(results),"reason":"공개 목록 API 전 건 수신" if complete else "공개 목록 API 일부 페이지 누락"}
+                             "dated":len(results),"reason":("공식 API: IT 직군 오늘~모레 마감 " if name=="사람인" else "공개 목록 API ")+("전 건 수신" if complete else "일부 페이지 누락")}
     hosts = {host(url), *src.get("hosts",[])}
     if platform:
         hosts |= AUX_HOSTS.get(name,set())

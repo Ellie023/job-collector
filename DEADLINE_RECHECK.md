@@ -89,3 +89,9 @@ Never paste a key in a public PR or workflow log.
   reported and written to history only; the DB deadline and reception state stay untouched.
 - Jasoseol's served page shows 23:59 KST as 14:59 (UTC); that exact time is read as 23:59.
 - Dropped connections are retried once. HTTP refusals (403, 404) are never retried.
+- Saramin: with the `SARAMIN_API_KEY` secret the official API lists IT roles
+  (`job_mid_cd=2`) by ascending deadline through D+2. Without the key, or on an API error,
+  the public list page is tried as before. API results carry no JD, so they are counted for
+  review and never saved here; saving stays with the platform collector. The API also
+  confirms a stored Saramin posting when its page is unreachable.
+  Not yet exercised with a real key.

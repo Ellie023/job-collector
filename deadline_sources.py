@@ -7,6 +7,8 @@ listing itself declares was received. Jobs are JobPosting-shaped dicts, with:
 Naive timestamps are read as KST only here, for Korean employers' own sites.
 """
 import datetime as dt
+import html
+import os
 import re
 import time
 from urllib.parse import urlencode
@@ -182,6 +184,62 @@ def jumpit(get, company):
     return out, complete
 
 
+SARAMIN_ERRORS = {"1": "API 키 누락", "2": "API 키 무효", "3": "요청 값 오류", "4": "일일 호출 한도 초과"}
+SARAMIN_PAGES = 40
+
+
+def saramin(get, company, today=None):
+    """Official Saramin job-search API: IT roles in deadline order, through D+2.
+
+    The key travels in the query string, so callers must never print the URL.
+    complete needs the declared ascending order to hold and the window's end to be reached."""
+    key = os.getenv("SARAMIN_API_KEY", "").strip()
+    if not key:
+        raise ListingError("키 미등록")
+    today = today or dt.datetime.now(KST).date()
+    last = today + dt.timedelta(days=2)
+    jobs, previous, received, complete = {}, 0, 0, False
+    for page in range(SARAMIN_PAGES):
+        data = get("https://oapi.saramin.co.kr/job-search?" + urlencode({"access-key": key, "job_mid_cd": 2, "sort": "da",
+                   "fields": "posting-date", "start": page, "count": 110}))
+        if isinstance(data, dict) and "jobs" not in data:
+            result = data.get("result") if isinstance(data.get("result"), dict) else data
+            raise ListingError(SARAMIN_ERRORS.get(str(result.get("code")), "오류 응답"))
+        records = items(data, "jobs", "job")
+        received += len(records)
+        ordered = True
+        for x in records:
+            stamp = int(x.get("expiration-timestamp") or 0)
+            ordered = ordered and stamp >= previous
+            previous = max(previous, stamp)
+            closes = dt.datetime.fromtimestamp(stamp, KST)
+            if not today <= closes.date() <= last:
+                continue
+            position = x.get("position") or {}
+            def name(field):
+                value = position.get(field)
+                return html.unescape(str(value.get("name") or "")) if isinstance(value, dict) else html.unescape(str(value or ""))
+            level = str((position.get("experience-level") or {}).get("code"))
+            firm = str((x.get("close-type") or {}).get("code")) == "1"  # Others close when filled.
+            detail = (x.get("company") or {}).get("detail") or x.get("company") or {}
+            number = str(x["id"])
+            job = posting(number, name("title"), f"https://www.saramin.co.kr/zf_user/jobs/relay/view?rec_idx={number}",
+                html.unescape(str(detail.get("name") or "")), closes.isoformat() if firm else None,
+                status="open" if str(x.get("active")) == "1" else "closed", kind=name("job-type"), text=name("experience-level"),
+                place=name("location"), posted=str(x.get("posting-date") or "")[:10], entry=level in {"0", "1", "3"})
+            job["labelOnly"] = True  # No JD in the API: reported for review, never saved from here.
+            jobs[number] = job
+        if not ordered:
+            break
+        if received >= int(data["jobs"].get("total") or 0) or (records and dt.datetime.fromtimestamp(previous, KST).date() > last):
+            complete = True
+            break
+        if not records:
+            break
+        time.sleep(.2)
+    return list(jobs.values()), complete
+
+
 GH = "https://boards-api.greenhouse.io/v1/boards/"
 # name: (adapter, API hosts, extra public posting hosts, aliases)
 LISTINGS = {
@@ -193,5 +251,6 @@ LISTINGS = {
     "토스": (greenhouse("https://api-public.toss.im/api/v3/ipd-eggnog/career/jobs", "success"), {"api-public.toss.im"}, {"toss.im", "www.toss.family"}, ["비바리퍼블리카", "Toss"]),
     "당근": (greenhouse(GH + "daangn/jobs"), {"boards-api.greenhouse.io"}, {"about.daangn.com", "careers.daangn.com", "team.daangn.com"}, ["당근마켓"]),
     "쿠팡": (greenhouse(GH + "coupang/jobs"), {"boards-api.greenhouse.io"}, {"www.coupang.jobs"}, ["Coupang"]),
+    "사람인": (saramin, {"oapi.saramin.co.kr"}, {"www.saramin.co.kr", "m.saramin.co.kr"}, []),
     "점핏": (jumpit, {"jumpit-api.saramin.co.kr"}, {"jumpit.saramin.co.kr"}, []),
 }
