@@ -79,12 +79,18 @@ def aggregate(row,source):
     r["errors"]=list(dict.fromkeys(error_type(x) for x in errors)) if isinstance(errors,list) else ["기타 오류"]
     return r
 
-def verify(folder):
-    """3 when not one source of the whole run could be listed. Reads the per-source status files."""
-    statuses=[s for f in sorted(Path(folder).glob("*.json")) for s in json.loads(f.read_text(encoding="utf-8"))]
-    reached=sum(s not in UNREACHED for s in statuses)
-    print(f"확인된 출처 {reached}/{len(statuses)}")
-    return 0 if reached else 3
+def verify(folder,matrix):
+    """0 when every planned source reported and at least one was really checked, else 3.
+
+    matrix is the plan job's output, so a missing or unreadable report never passes."""
+    planned=[str(x["id"]) for x in json.loads(matrix)["include"]]
+    statuses={}
+    for i in planned:
+        try:statuses[i]=json.loads((Path(folder)/f"platform-status-{i}.json").read_text(encoding="utf-8"))
+        except (OSError,ValueError):pass
+    checked=sum("부분 확인" in s for s in statuses.values())
+    print(f"보고된 출처 {len(statuses)}/{len(planned)}; 확인된 출처 {checked}/{len(planned)}")
+    return 0 if checked and len(statuses)==len(planned) else 3
 
 def summarize(path,source,status_out=None):
     rows=json.loads(Path(path).read_text()) if Path(path).exists() else []
@@ -112,7 +118,7 @@ def main():
             rows=read_recovery(a.path,load_key(required=True))
             if not rows or any(r["name"]!=a.source for r in rows):raise ReportError("wrong source")
             return 0 if any(r["write_enabled"] for r in rows) else 2
-        if a.command=="verify":return verify(a.path)
+        if a.command=="verify":return verify(a.path,os.environ["MATRIX"])
         summarize(a.path,a.source,a.status_out);return 0
     except Exception:
         print("보고서 처리 오류",file=sys.stderr);return 3
