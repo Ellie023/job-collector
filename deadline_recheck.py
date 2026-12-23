@@ -15,7 +15,9 @@ import time
 from collections import Counter
 from pathlib import Path
 from collector import (DB, COVER, HISTORY, HEAD, KST, HTML, ROOT, Sheet, TECH,
-                       FRONT, norm, structured, same, db_error)
+                       FRONT, norm, structured, db_error)
+import eligibility
+import job_identity
 from deadline_sources import LISTINGS, ListingError
 
 EPOCH = dt.datetime(1899, 12, 30)
@@ -211,6 +213,7 @@ class BrowserFallback:
                 raise AuditError("렌더링 크기 초과")
             parsed=AuditHTML()
             parsed.feed(rendered)
+            parsed.rendered=True
             self.success+=1
             return page.url,parsed
         finally:
@@ -485,10 +488,6 @@ def posting_closed(page):
     body=norm(" ".join(page.body))
     return any(text in body for text in ("본 채용정보는 마감되었습니다","해당 공고는 마감된 공고입니다"))
 
-def jasoseol_kst(value):
-    """Jasoseol's served page prints 23:59 KST as 14:59 (UTC). Only that exact case is corrected."""
-    return re.sub(r"T14:59:00\+09:00$","T23:59:00+09:00",value) if value else value
-
 def due_kind(kind):
     """(recheck?, type unconfirmed?). '정규직/계약직 병기' is still a regular-hire candidate."""
     kind=str(kind)
@@ -511,10 +510,18 @@ def auxiliary_deadline(page,url,row):
     if not (company_names(name)&company_names(row[1])) and not company_matches(page,row[1]):
         raise AuditError("기업명 불일치")
     same_title=heading_matches(page,row[3]) or bool(job and normalized_title(job.get("title"))==normalized_title(str(row[3])))
-    parsed=(parse_deadline(job.get("validThrough")) if job else None) or parse_deadline(jasoseol_kst(labeled_date(page,kst=True)) if host(url).endswith("jasoseol.com") else labeled_date(page,kst=True))
-    if not parsed:
+    if host(url).endswith("jasoseol.com") and getattr(page,"rendered",False):
+        printed=labeled_date(page)  # Our browser runs in KST and may have converted the clock already.
+    elif host(url).endswith("jasoseol.com"):
+        printed=job_identity.jasoseol_deadline(" ".join(page.body)) or job_identity.jasoseol_clock(labeled_date(page,kst=True))
+    else:
+        printed=labeled_date(page,kst=True)
+    parsed=(parse_deadline(job.get("validThrough")) if job else None) or parse_deadline(printed)
+    closed=posting_closed(page)
+    # Closed postings often drop their date; the closing notice alone is still evidence.
+    if not parsed and not closed:
         raise AuditError("마감일 표기 없음")
-    return parsed,same_title,platform_only(page),posting_closed(page)
+    return parsed,same_title,platform_only(page),closed
 
 # Explicitly bounded detail adapters. Title format is platform-specific; all
 # required employment/location labels must be present before a new row is proposed.
@@ -553,26 +560,29 @@ def board_detail(page,source,url):
 def title_key(value):
     return normalized_title(re.sub(r"^\s*\[[^\]]*\]","",str(value or "")))
 
-def known(rows,new,link,registry):
-    """Duplicate check that also sees through employer spellings such as NAVER Cloud."""
-    def employer(value):
-        names=company_names(value)
-        return {registry[n]["company"] for n in names if n in registry} or names
-    for old in map(pad,rows):
-        if same(old,new) or link in str(old[18]):
-            return True
-        if employer(old[1])&employer(new[1]):
-            if title_key(old[3])==title_key(new[3]) or (new[2] and str(old[2])==str(new[2])):
-                return True
-    return False
+def known(rows,new):
+    """'duplicate', 'review' (repost or another team) or ''."""
+    return job_identity.verdict(map(pad,rows),new)
 
 def listed(job_list,row,hosts):
-    """The row's posting in an official listing: by posting ID in its URL, else a unique exact title."""
+    """The row's posting in an official listing, by its stored number or URL.
+
+    Only a row that never recorded an official number may match by a unique exact title:
+    otherwise a repost would overwrite the deadline of the posting it replaced."""
     url=str(row[4] or "")
-    if authorized(url,hosts):
+    official=authorized(url,hosts)
+    if official:
         for job in job_list:
             if re.search(r"(?<![A-Za-z0-9])"+re.escape(job["_id"])+r"(?![A-Za-z0-9])",url):
                 return job
+    number=str(row[2] or "").strip()
+    if number.lower() in {"미확인","미공개","없음","-"} or number in {n for _,n in job_identity.board_ids(row[18])}:
+        number=""  # A job board's own number says nothing about the official listing.
+    if number:
+        return next((j for j in job_list if j["_id"]==number),None)
+    parts=u.urlsplit(url)
+    if official and re.search(r"\d",parts.path+"?"+parts.query):
+        return None
     title=title_key(row[3])
     matches=[j for j in job_list if title and title_key(j["title"])==title]
     return matches[0] if len(matches)==1 else None
@@ -699,6 +709,8 @@ def candidate(src, link, job, current, platform):
         return None
     if FRONT.search(title) and not re.search(r"백엔드|backend|풀스택|full.?stack",title,re.I):
         return None
+    if eligibility.check(title,job.get("description"))[0]=="제외":
+        return None
     kind = "인턴" if re.search(r"인턴|\bintern(?:ship)?\b",title+" "+str(job.get("employmentType","")),re.I) else "정규직" if "정규직" in scope else None
     if not kind:
         return None
@@ -787,7 +799,7 @@ def run(sheet,current,write=False,limit=8,browser=None,listings=None):
             for key in company_names(alias):
                 registry.setdefault(key,s)
     stats_official_registry=len(core)+len(extra)
-    stats={"db_rows":len(rows)-1,"official_registry":stats_official_registry,"due":0,"due_type_unconfirmed":0,"official_verified":0,"auxiliary_attempts":0,"auxiliary_verified":0,"auxiliary_date_differences":0,"auxiliary_title_differences":0,"platform_is_channel":0,"platform_closed":0,"patches":0,"patches_verified":0,"unverified":0,"official_failures":Counter(),"auxiliary_failures":Counter(),"new_candidates":0,"review_only":0,"saved":0,"duplicates":0,"write_errors":0,"sources":[]}
+    stats={"db_rows":len(rows)-1,"official_registry":stats_official_registry,"due":0,"due_type_unconfirmed":0,"official_verified":0,"auxiliary_attempts":0,"auxiliary_verified":0,"auxiliary_date_differences":0,"auxiliary_title_differences":0,"platform_is_channel":0,"platform_closed":0,"patches":0,"patches_verified":0,"unverified":0,"official_failures":Counter(),"auxiliary_failures":Counter(),"new_candidates":0,"review_only":0,"saved":0,"duplicates":0,"repost_review":0,"eligibility_review":0,"write_errors":0,"sources":[]}
     for number,raw in enumerate(rows[1:],2):
         row=pad(raw)
         wanted,unclear=due_kind(row[10])
@@ -826,11 +838,11 @@ def run(sheet,current,write=False,limit=8,browser=None,listings=None):
             stats["auxiliary_verified"]+=bool(confirmed)
             # Auxiliary evidence never overwrites official date or reception state.
             old_day=int(row[8]) if isinstance(row[8],(int,float)) else None
-            differences=[(source,parsed) for source,parsed,*_ in confirmed if old_day is not None and int(parsed[0])!=old_day]
+            differences=[(source,parsed) for source,parsed,*_ in confirmed if parsed and old_day is not None and int(parsed[0])!=old_day]
             stats["auxiliary_date_differences"]+=bool(differences)
             if write and confirmed:
                 try:
-                    values=", ".join(f"{name}: {(EPOCH+dt.timedelta(days=parsed[0])).date().isoformat()}{'' if same_title else ' (제목 표기 다름)'}{' (플랫폼이 유일 접수처)' if only else ''}{' (공고 마감됨)' if shut else ''}" for name,parsed,same_title,only,shut in confirmed)
+                    values=", ".join(f"{name}: {(EPOCH+dt.timedelta(days=parsed[0])).date().isoformat() if parsed else '날짜 표기 없음'}{'' if same_title else ' (제목 표기 다름)'}{' (플랫폼이 유일 접수처)' if only else ''}{' (공고 마감됨)' if shut else ''}" for name,parsed,same_title,only,shut in confirmed)
                     sheet.append_verified(HISTORY,"A:I",[current.strftime("%Y-%m-%d %H:%M:%S"),TASK,"보조 출처 재점검",
                         "부분 확인","공식 날짜/접수 상태 미확인","미확인",1,len(confirmed),
                         f"{row[0]} | {values}; 공식 검증 전 DB 상태 유지"])
@@ -850,18 +862,34 @@ def run(sheet,current,write=False,limit=8,browser=None,listings=None):
                     stats["review_only"]+=1
                     continue  # qualifications/JD not complete enough to save
                 row=candidate(src,link,job,current,platform)
+                doubt=eligibility.check(job.get("title"),job.get("description"))[1] if row else ""
+                if doubt:
+                    if known(rows[1:],row)=="duplicate":
+                        stats["duplicates"]+=1
+                        continue
+                    stats["eligibility_review"]+=1
+                    if write:
+                        try:
+                            sheet.note_review(row,doubt)
+                        except Exception:
+                            stats["write_errors"]+=1
+                    continue
                 if not row:
                     stats["review_only"]+=1
                     continue
                 stats["new_candidates"]+=1
                 if not write:
-                    stats["duplicates"]+=known(rows[1:],row,link,registry)
+                    kind=known(rows[1:],row)
+                    stats["duplicates"]+=kind=="duplicate"
+                    stats["repost_review"]+=kind=="review"
                     continue
                 try:
                     latest=sheet.read(DB,"A:S")
-                    if known(latest[1:],row,link,registry):
-                        stats["duplicates"]+=1
-                    elif sheet.save(row):
+                    kind=known(latest[1:],row)
+                    stats["duplicates"]+=kind=="duplicate"
+                    stats["repost_review"]+=kind=="review"
+                    # save() repeats the check and records a repost for review.
+                    if kind!="duplicate" and sheet.save(row):
                         saved+=1
                         stats["saved"]+=1
                 except Exception:
