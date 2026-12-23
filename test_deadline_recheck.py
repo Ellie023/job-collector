@@ -271,7 +271,8 @@ class RepairTests(unittest.TestCase):
         link="https://www.wanted.co.kr/wd/1"
         def job(text): return {"title":"백엔드 개발자","description":text,"hiringOrganization":{"name":"A사"},"jobLocation":{"address":{"addressCountry":"KR","addressRegion":"서울"}},"validThrough":"2026-12-24"}
         def outcome(text,rows=()):
-            saved=[];noted=[]
+            saved=[]
+            noted=[]
             class Fake:
                 def read(self,tab,range_): return [HEAD,*rows] if tab==DB else []
                 def append_verified(self,*a): pass

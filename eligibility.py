@@ -16,7 +16,7 @@ EXPERIENCE = re.compile(r"경력\s*[:：(]?\s*[1-9]\d*\s*년?\s*(?:차)?\s*(?:�
 NEW_REFUSED = re.compile(r"신입\s*(?:은|는)?\s*(?:지원\s*)?(?:불가|제외)")
 OPEN_TO_NEW = re.compile(r"신입\s*(?:[·/,~∼～+&]|또는|및|이거나|혹은)|(?:[·/,]|또는|및|혹은)\s*신입|신입도?\s*(?:지원\s*)?가능|경력\s*(?:무관|0)|entry.level|new.grad", re.I)
 ONLY_GRADUATED = re.compile(r"졸업\s*예정자?\s*(?:는|은)?\s*(?:지원\s*)?(?:불가|제외)|(?:기\s*졸업자|졸업자|졸업한\s*(?:자|분))\s*(?:만|에\s*한)")
-DATE = re.compile(r"(?:(20\d{2})\s*(?:년|[./-])|(?<!\d)['’]?(\d{2})\s*년)\s*(?:(\d{1,2})\s*월?)?((?:\s*[,/·]\s*\d{1,2}\s*월)*)")
+DATE = re.compile(r"(?:(20\d{2})\s*(?:년|[./-])|(?<!\d)['’]?(2\d|3[0-5])\s*년(?!\s*이상))\s*(?:(\d{1,2})\s*월?)?((?:\s*[,/·]\s*\d{1,2}\s*월)*)")
 
 
 def segments(text):
@@ -37,6 +37,7 @@ def segments(text):
 
 def graduation(line):
     """'' fine, '제외' certain conflict, '검토' unclear."""
+    line = re.sub(r"졸업\s*(?:앨범|작품|사진|식)", "", line)
     if "졸업" not in line:
         return ""
     if ONLY_GRADUATED.search(line) and not re.search(r"예정자?\s*(?:포함|가능)|(?:및|또는|/)\s*졸업\s*예정", line):
@@ -52,13 +53,16 @@ def graduation(line):
         listed = [int(x) for x in re.findall(r"\d{1,2}", (m[3] or "")+" "+(m[4] or ""))]
         months += [(_year(m), x) for x in listed if 1 <= x <= 12] or [(_year(m), 1), (_year(m), 12)]
     first, last = min(months), max(months)
+    if re.search(r"졸업(?:예정)?[자생]?\s*(?:은|는)?\s*(?:지원\s*)?(?:제외|불가)", line):
+        return "검토"
     if re.search(r"이전|까지|이내|전까지", line) and len(dates) == 1:
         return "" if GRADUATION <= last else "제외"
     if re.search(r"이후|부터", line) and len(dates) == 1:
         return "" if first <= GRADUATION else "제외"
     if GRADUATION in months or (len(months) > 1 and first <= GRADUATION <= last and (re.search(r"[~∼～–]|부터", line) or not dates[0][3])):
         return ""
-    return "검토"
+    # Every date named lies before graduation and the range is closed.
+    return "제외" if last < GRADUATION and len(months) > 1 and re.search(r"[~∼～–]", line) else "검토"
 
 def _year(m):
     return int(m[1]) if m[1] else 2000+int(m[2])
@@ -66,8 +70,17 @@ def _year(m):
 def _near(line, m):
     # A joining or application date elsewhere in the line says nothing about graduation.
     after = line[m.end():m.end()+22]
+    if re.match(r"[\s\d일()까지부터이전후내,.월화수목금토]{0,14}(?:입사|입소|근무|출근|접수|지원\s*마감)", after):
+        return False
     before = line[max(0, m.start()-14):m.start()]
     return bool(re.match(r"(?:(?!입사|입소|근무|접수|지원|채용).)*?졸업", after)) or bool(re.search(r"졸업[^,./]{0,10}$", before))
+
+def graduation_check(*texts):
+    """check() limited to graduation dates, for collectors with their own career and degree rules."""
+    kinds = {graduation(line) for text in texts for line in segments(text)}
+    if "제외" in kinds:
+        return "제외", "졸업 시기 불일치"
+    return ("검토", "졸업 시기 조건 확인 필요") if "검토" in kinds else ("", "")
 
 def check(title, description=""):
     unclear = ""

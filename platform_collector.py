@@ -6,6 +6,7 @@ from urllib.parse import urlsplit, urljoin, parse_qs, urlencode
 from urllib.request import Request, urlopen
 from urllib.error import HTTPError
 from collector import HTML, Sheet, HEAD, DB, COVER, HISTORY, TECH, JUNIOR, FRONT, norm, structured, now, stamp, deadline_serial, db_error as core_db_error, browser_links
+import eligibility
 import job_identity
 from platform_sources import sources, TECH_WORDS
 from platform_api import discover_api
@@ -272,6 +273,8 @@ def classify_detail(src,url,label,page):
     if NO_TECH.search(title) and not (STRONG.search(title+" "+jd) or TECH_EXTRA.search(title)):return None,"비기술 업무"
     if DEGREE.search(title) or DEGREE.search(qual):return None,"석박사 필수 또는 자격 재검토"
     if experience_conflict(title+" "+qual):return None,"경력 필수 또는 상충"
+    limit,doubt=eligibility.graduation_check(title,job.get("description"),jd,qual)
+    if limit=="제외":return None,doubt
     if not JUNIOR_EVIDENCE.search(evidence) and not ("관계없음" in qual or "경력 관계없음" in body[:3200]):
         return None,"신입 허용 근거 부족"
     disabled="미확인"
@@ -289,7 +292,7 @@ def classify_detail(src,url,label,page):
     if not number: number=hashlib.sha256(url.encode()).hexdigest()[:16]
     fit="상" if STRONG.search(title+" "+jd) else "중"
     # Platform posting dates are not employer official dates.
-    return [key+"-"+number,company,number,title,url if src["official"] else "미확인",now().date().isoformat(),posted if src["official"] else "","",deadline,"미확인",kind or "미확인",qual[:650] or "신입 허용 근거 확인; 세부 자격 미확인",loc or "미확인",jd[:850] or title,fit,"미확인",disabled,"외부/공식 상세 확인; 잠정 적합도; 실제 접수 미확인; "+note,"Python "+src["name"]+"; "+url+(" ; 플랫폼 게시일 "+posted if posted and not src["official"] else "")],""
+    return [key+"-"+number,company,number,title,url if src["official"] else "미확인",now().date().isoformat(),posted if src["official"] else "","",deadline,"미확인",kind or "미확인",qual[:650] or "신입 허용 근거 확인; 세부 자격 미확인",loc or "미확인",jd[:850] or title,fit,"미확인",disabled,"외부/공식 상세 확인; 잠정 적합도; 실제 접수 미확인; "+note,"Python "+src["name"]+"; "+url+(" ; 플랫폼 게시일 "+posted if posted and not src["official"] else "")],doubt
 
 @lru_cache(maxsize=1)
 def identity_sources():return sources()
@@ -480,6 +483,10 @@ def run_source(src,args,sheet,result,checkpoint,recovery,seen=None):
                 raise RuntimeError("unexpected redirect")
             result["details"]+=1
             row,why=classify_detail(actual,url,label,page)
+            if row and why:
+                # Saved rows must be eligible; a doubtful one waits in the private history tab.
+                if sheet:sheet.hold(row,why)
+                row=None
             if not row:
                 result["review"].append({"url":url,"reason":why});result["seen"][url]=stamp()
                 checkpoint();return None,True

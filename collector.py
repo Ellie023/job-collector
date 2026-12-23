@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from html.parser import HTMLParser
 from pathlib import Path
 from zoneinfo import ZoneInfo
+import eligibility
 import job_identity
 
 ROOT = Path(__file__).parent
@@ -200,9 +201,13 @@ class Sheet:
         """Keep a doubtful posting visible in the private history tab, once per URL."""
         url=row[4] if str(row[4]).startswith("http") else next(reversed(job_identity.urls(row[18])),"")
         past=self.read(HISTORY,"A:I")
-        if any(len(r)>8 and r[1]==REVIEW_TASK and url and str(r[8]).endswith("| "+url) for r in past): return False
+        if any(len(r)>8 and r[1]==REVIEW_TASK and r[2]==row[1] and (str(r[8]).endswith("| "+url) if url else r[8]==f"{row[3]} | ") for r in past): return False
         self.append_verified(HISTORY,"A:I",[stamp(),REVIEW_TASK,row[1],"검토 필요",reason,"미확인",1,1,f"{row[3]} | {url}"])
         return True
+    def hold(self,row,reason):
+        """Doubtful eligibility: note it for review unless the DB already has this posting."""
+        if job_identity.verdict(self.read(DB,"A:S")[1:],row)=="duplicate": return False
+        return self.note_review(row,reason)
 
 def browser_links(src,max_pages):
     # Browser rendering handles ordinary JS; it does not evade access controls.
@@ -240,7 +245,14 @@ def collect(src, args, sheet):
             continue
         try:
             page=fetch(url); details+=1; row=classify(src,url,title,page)
-            if row:
+            job=next(structured(page.jsonld),{}) if row else {}
+            limit,why=eligibility.graduation_check(title,job.get("description") or "\n".join(page.body)) if row else ("","")
+            if limit:
+                review.append({"url":url,"label":title,"reason":why})
+                if sheet and limit=="검토":
+                    try: sheet.hold(row,why)
+                    except Exception as exc: raise RuntimeError("DB 저장 오류/결과 불확실: "+db_error(exc)) from None
+            elif row:
                 found+=1; candidates.append(row)
                 if sheet:
                     try:

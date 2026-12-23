@@ -17,6 +17,7 @@ from collector import (ROOT, DB, COVER, HISTORY, HEAD, HTML, Sheet, canonical,
                        deadline_serial, now, stamp, norm, structured, links,
                        db_error, CLOSED)
 import deep_adapters
+import eligibility
 import job_identity
 from job_identity import CORE_ALIASES
 
@@ -453,6 +454,14 @@ def collect_source(src,args,sheet=None):
             details+=1; row,why=row_for(src,url,title,**fields)
             if not row:
                 review.append({"url":url,"title":title,"reason":why}); continue
+            limit,why=eligibility.graduation_check(title,fields.get("text"))
+            if limit:
+                review.append({"url":url,"title":title,"reason":why})
+                if sheet and limit=="검토":
+                    try: sheet.hold(row,why)
+                    except Exception as exc:
+                        store_error=True; errors.append("DB 쓰기/재조회 불확실 "+db_error(exc)); break
+                continue
             found+=1; candidates.append(row)
             if sheet:
                 try:
