@@ -30,6 +30,13 @@ JUNIOR = re.compile(r"신입|인턴|경력\s*무관|초급|어시스턴트|주�
 GENERAL = re.compile(r"어시스턴트|계약직|사무보조|운영지원|\b(?:assistant|contract)\b",re.I)
 FRONT = re.compile(r"프론트엔드|front[ -]?end",re.I)
 CLOSED = re.compile(r"채용이 종료|마감된 공고|접수가 종료|no longer accepting|position is closed",re.I)
+BUSINESS = re.compile(r"마케팅|마케터|영업|세일즈|사업\s*(?:기획|개발|전략|제휴)|\b(?:marketing|marketer|sales|business development)\b",re.I)
+# Business phrases that contain a word which would otherwise read as technical work.
+BUSINESS_PHRASE = re.compile(r"(?:사업|비즈니스|영업|마케팅|세일즈|시장|고객|판로|교육)\s*(?:개발|운영)|business development",re.I)
+HANDS_ON = re.compile(r"개발|엔지니어|운영|백엔드|서버|아키텍|기술\s*지원|데이터\s*(?:분석|사이언)|\b(?:engineer(?:ing)?|developer|backend|SRE|DevOps|architect|data (?:analyst|scientist))\b",re.I)
+def business_only(title):
+    """'금융 클라우드 사업기획·마케팅' names a technology but is not technical work."""
+    return bool(BUSINESS.search(title)) and not HANDS_ON.search(BUSINESS_PHRASE.sub(" ",title))
 def now(): return dt.datetime.now(KST)
 def stamp(): return now().strftime("%Y-%m-%d %H:%M:%S")
 def norm(s): return re.sub(r"\s+"," ",s or "").strip()
@@ -323,10 +330,11 @@ def collect(src, args, sheet):
             text=job.get("description") or "\n".join(page.body)
             # English years of experience only from the posting itself, not from a whole page.
             limit,why=eligibility.strictest(eligibility.graduation_check(title,text),eligibility.experience_check(row[3],job.get("description"))) if row else ("","")
-            if row and row[14]=="하":
-                # Assistant or contract work without a technical title: counted, never stored.
-                nontech+=1; limit,why="제외","비기술 직무"
-            elif row and not read:
+            if row and business_only(row[3]):
+                # Policy: general assistant/contract work is kept as a low-fit extra; other business roles are not.
+                if GENERAL.search(row[3]) or row[10]=="계약직": row[14]="하"
+                else: nontech+=1; limit,why="제외","비기술 직무"
+            if row and not read and limit!="제외":
                 unread+=1
                 if not limit: limit,why="검토","상세 본문 미확인"
             if limit:
