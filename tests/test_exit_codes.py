@@ -11,7 +11,7 @@ import deadline_recheck
 import deep_collector
 import platform_collector
 import platform_report
-from test_platform_collector import URL, posting
+from test_platform_collector import URL, posting, source
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -67,14 +67,27 @@ class Platform(unittest.TestCase):
         def deny(url, *a): raise HTTPError(url, 403, "", {}, None)
         self.assertEqual(self.run_main(fetch_page=deny), 3)
         self.assertEqual(self.run_main("--source", "원티드", fetch_page=deny), 2)
+    def test_confirmed_empty_list_is_reached(self):
+        result, args = {}, SimpleNamespace(detail_url=None, max_details=2)
+        for success, status in ((1, "부분 확인"), (0, "접근 실패")):
+            with patch.object(platform_collector, "discover", return_value=({}, ["목록 HTTPError HTTP 403"], 2, success)):
+                platform_collector.run_source(source("한국장애인고용공단"), args, None, result, lambda: None, [])
+            self.assertEqual(result["status"], status)
+    def verify(self, statuses, planned=None):
+        """statuses go through the same summarize() that each matrix job runs."""
+        matrix = json.dumps({"include": [{"id": i, "name": "x"} for i in range(planned or len(statuses))]})
+        with tempfile.TemporaryDirectory() as t, patch("builtins.print"), patch.dict("os.environ"):
+            os.environ.pop("GITHUB_STEP_SUMMARY", None)
+            for i, status in enumerate(statuses):
+                report = Path(t, f"report-{i}")
+                if status: report.write_text(json.dumps([{"status": status}]), encoding="utf-8")
+                platform_report.summarize(report, "원티드", f"{t}/platform-status-{i}.json")
+            return platform_report.verify(t, matrix)
     def test_workflow_verify(self):
-        for statuses, code in ((["접근 실패", "목록 미확인"], 3), (["접근 실패", "부분 확인"], 0), ([], 3)):
-            with tempfile.TemporaryDirectory() as t, patch("builtins.print"), patch.dict("os.environ"):
-                os.environ.pop("GITHUB_STEP_SUMMARY", None)
-                for i, status in enumerate(statuses):
-                    Path(t, "report").write_text(json.dumps([{"status": status}]), encoding="utf-8")
-                    platform_report.summarize(t+"/report", "원티드", f"{t}/{i}.json")
-                self.assertEqual(platform_report.verify(t), code, statuses)
+        for statuses, code in ((["접근 실패", "부분 확인"], 0), (["접근 실패", "목록 미확인"], 3), (["실행 오류"], 3),
+                               (["저장 미완료"], 3), (["알 수 없는 상태"], 3), ([None], 3)):
+            with self.subTest(statuses): self.assertEqual(self.verify(statuses), code)
+        self.assertEqual(self.verify(["부분 확인"], planned=11), 3)
 
 class Usage(unittest.TestCase):
     def test_bad_arguments_are_not_partial(self):

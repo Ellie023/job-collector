@@ -558,8 +558,9 @@ def run_source(src,args,sheet,result,checkpoint,recovery,seen=None):
         evaluate(url,label);time.sleep(.4)
     if skipped:result["errors"].append(f"상세 접근 차단으로 {skipped}건 미조회")
     if blocked and not result["details"]:result["status"]="접근 실패"
-    if not links_total and errs:
-        result["status"]="접근 실패" if any("HTTP" in e or "URLError" in e for e in errs) and success==0 else "목록 미확인"
+    # A confirmed empty list (success) was reached, even if a later query failed.
+    if not links_total and errs and not success:
+        result["status"]="접근 실패" if any("HTTP" in e or "URLError" in e for e in errs) else "목록 미확인"
     if (result["pending"] or result.get("store_error")) and sheet:result["status"]="저장 미완료"
     reason=f"목록 {success}/{attempts}; 상세 링크 {links_total} (기존 {result['known_skipped']} 제외); 상한 {args.max_details}; 전체 필터/마감순 미검증; 신규 후보 {result['found']}; 복구 {result['recovered']}; "+" | ".join(result["errors"][:5])
     result["reason"]=reason
