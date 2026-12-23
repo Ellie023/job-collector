@@ -4,6 +4,7 @@ Each adapter returns (jobs, complete). complete is True only when every record t
 listing itself declares was received. Jobs are JobPosting-shaped dicts, with:
   _id     posting number at the source
   _entry  False when the source explicitly says prior experience is required
+  _text   the full posting text when the listing itself carries it, else ""
   _career the listing's own career field ("신입", "경력무관", ...), "" when it has none
 Naive timestamps are read as KST only here, for Korean employers' own sites.
 """
@@ -41,12 +42,18 @@ def kst_iso(value):
         return None
 
 
-def posting(number, title, url, company, deadline, *, status=None, kind="", text="", place="", korea=True, posted="", entry=None, career=""):
-    return {"_id": str(number), "_entry": entry, "_career": "경력무관" if career == "무관" else career, "title": str(title or "").strip(), "url": url,
+def posting(number, title, url, company, deadline, *, status=None, kind="", text="", place="", korea=True, posted="", entry=None, career="", body=""):
+    return {"_id": str(number), "_entry": entry, "_career": "경력무관" if career == "무관" else career, "_text": body, "title": str(title or "").strip(), "url": url,
             "validThrough": deadline, "jobStatus": status, "datePosted": posted, "employmentType": kind,
             "identifier": {"value": str(number)}, "hiringOrganization": {"name": company},
             "description": " ; ".join(x for x in (kind, text) if x),
             "jobLocation": {"address": {"addressCountry": "KR" if korea else "OTHER", "addressLocality": place or "미확인"}}}
+
+
+def plain(text):
+    """HTML or escaped HTML as text that keeps its line breaks, which separate requirements."""
+    text = re.sub(r"<(?:br|/?(?:p|li|ul|ol|div|h\d))\b[^>]*>", "\n", html.unescape(str(text or "")), flags=re.I)
+    return html.unescape(re.sub(r"</?[a-z][^>]*>", " ", text, flags=re.I)).strip()
 
 
 def items(data, *path):
@@ -113,7 +120,8 @@ def kakao(get, company):
     return [posting(x["realId"], x.get("jobOfferTitle"), f"https://careers.kakao.com/jobs/{x['realId']}", company, kst_iso(x.get("endDate")),
                 status="closed" if x.get("closeFlag") is True else "open" if x.get("statusCode") == "PROGRESS" else None,
                 kind=str(x.get("employeeTypeName") or ""), text=str(x.get("qualification") or ""), place=str(x.get("locationName") or ""),
-                posted=str(x.get("regDate") or "")[:10], entry=False if re.search(r"\(경력\)", str(x.get("jobOfferTitle"))) else None)
+                posted=str(x.get("regDate") or "")[:10], entry=False if re.search(r"\(경력\)", str(x.get("jobOfferTitle"))) else None,
+                body="\n".join(f"{head}\n{part}" for head, key in (("담당업무", "workContentDesc"), ("지원자격", "qualification")) if (part := plain(x.get(key)))))
             for x in records], complete
 
 
@@ -164,7 +172,8 @@ def greenhouse(url, key="jobs"):
             career = str(field("Prior Experience") or "")
             jobs.append(posting(x["id"], x.get("title"), x.get("absolute_url"), company, deadline, kind=kind, text=career,
                 place=place, korea=bool(KOREA.search(place)), posted=str(x.get("first_published") or "")[:10],
-                entry=False if career == "경력" else None, career=career))
+                entry=False if career == "경력" else None, career=career,
+                body=plain(x.get("content") or field("Job Description"))))
         total = (data.get("meta") or {}).get("total", len(records))
         return jobs, len(records) == total
     return adapter

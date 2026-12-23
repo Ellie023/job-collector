@@ -119,6 +119,14 @@ def experience_check(title, *texts):
     junior = junior or any(OPEN_TO_NEW.search(line) and not NEW_REFUSED.search(line) for text in texts for line in segments(text))
     return ("검토", "신입·경력 조건 상충") if junior else ("제외", "경력 필수")
 
+EQUIVALENT = re.compile(r"준하는|상응하는|동등한|또는|혹은|or equivalent", re.I)
+
+def degree_check(*texts):
+    """A graduate degree requirement; an accepted equivalent needs a person to judge."""
+    kinds = {"검토" if EQUIVALENT.search(line) else "제외" for text in texts for line in segments(text)
+             if DEGREE.search(line) and not BACHELOR.search(line)}
+    return ("제외", "석·박사 필수") if "제외" in kinds else ("검토", "석사 이상 또는 동등 경험 확인 필요") if kinds else ("", "")
+
 def strictest(*results):
     """The first '제외', else the first '검토', else ("", "")."""
     return next((r for kind in ("제외", "검토") for r in results if r[0] == kind), ("", ""))

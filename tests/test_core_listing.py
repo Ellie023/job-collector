@@ -106,6 +106,40 @@ class CoreListing(unittest.TestCase):
             r = c.collect(source("가비아"), ARGS, None)
         self.assertEqual((r["found"], r["nontech"]), (0, 1))
 
+    def test_page_footer_is_not_the_posting(self):
+        footer = "지원하기 자주 묻는 질문 고객센터 사업자 등록번호 통신판매업 신고번호 이용약관 개인정보 처리방침 " * 12
+        sheet = Mock()
+        r = self.run_source([job()], detail=f"<h1>백엔드 개발자</h1><p>{footer}</p>", sheet=sheet)
+        self.assertEqual((r["status"], r["found"]), ("부분 확인", 0))
+        sheet.save.assert_not_called(); sheet.hold.assert_called_once()
+
+    def test_text_is_the_posting_and_not_the_related_list(self):
+        page = html(f"<p>백엔드 개발자</p><p>담당업무 {BODY}</p><p>지원자격 졸업예정자</p><p>다른 공고 보기</p><p>백엔드 개발자</p><p>{BODY}</p>")
+        text = c.job_text(page, "백엔드 개발자")
+        self.assertIn("지원자격", text); self.assertNotIn("다른 공고", text); self.assertEqual(text.count("백엔드 개발자"), 1)
+
+    def test_listing_text_is_preferred(self):
+        r = self.run_source([job(body="담당업무\n결제 서버를 개발합니다. " * 10)], detail="<h1>백엔드 개발자</h1><p>회사 정보</p>")
+        self.assertEqual((r["status"], r["found"]), ("검색 성공", 1))
+        self.assertIn("결제 서버", r["candidates"][0][13])
+
+    def test_graduate_degree(self):
+        for need, held in (("석사 이상 또는 이에 준하는 프로젝트 경험을 보유하신 분", 1), ("석사 이상", 0)):
+            sheet = Mock()
+            r = self.run_source([job(body=f"담당업무\n{BODY}\n지원자격\n{need}")], sheet=sheet)
+            self.assertEqual((r["found"], sheet.hold.call_count), (0, held), need); sheet.save.assert_not_called()
+        for fine in ("학사 또는 석사 이상", "석사 이상 우대"):
+            self.assertEqual(self.run_source([job(body=f"담당업무\n{BODY}\n지원자격\n{fine}")])["found"], 1, fine)
+
+    def test_adapters_carry_the_posting_text(self):
+        row = {"id": 1, "title": "IDC Assistant", "absolute_url": "https://toss.im/career/job-detail?gh_jid=1", "location": {"name": "Seoul"},
+               "metadata": [{"name": "(채용홈페이지) Job Description을 작성해 주세요.", "value": "# 합류하면 함께할 업무예요\n- 데이터센터 운영"}]}
+        jobs, _ = ds.greenhouse("https://x", "success")(lambda url: {"success": [row]}, "토스")
+        self.assertIn("데이터센터 운영", jobs[0]["_text"])
+        offer = {"realId": "P-1", "jobOfferTitle": "LLM (신입/경력)", "workContentDesc": "모델 학습<br/>평가", "qualification": "석사 이상 &lt;필수&gt;"}
+        jobs, _ = ds.kakao(lambda url: {"jobList": [offer], "totalJobCount": 1}, "카카오")
+        self.assertEqual(jobs[0]["_text"], "담당업무\n모델 학습\n평가\n지원자격\n석사 이상 <필수>")
+
     def test_statuses(self):
         self.assertEqual(self.run_source([], True)["status"], "검색 성공")
         self.assertEqual(self.run_source([job()], False)["status"], "부분 확인")

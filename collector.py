@@ -134,13 +134,18 @@ def load_listing(company):
     except urllib.error.HTTPError as e: return [],False,f"목록 API HTTP {e.code}"
     except Exception as e: return [],False,"목록 API "+type(e).__name__
 
+# A page footer or a list of other jobs is long enough to pass for a posting; its section headings are not there.
+JOB_SECTION=re.compile(r"(?:담당|주요|수행)\s*업무|업무\s*(?:내용|소개)|하는\s*일|합류하(?:면|게)|(?:지원|필수|응모)\s*(?:자격|요건|조건)|자격\s*(?:요건|조건|사항)|우대\s*(?:사항|조건|요건)|이런\s*(?:분|업무|일)|responsibilit|qualification|requirements|what you(?:'ll| will) do|who you are",re.I)
+RELATED_JOBS=re.compile(r"목록에서\s*더\s*보기|다른\s*(?:채용\s*)?공고\s*(?:보기|더)|이런 (?:채용|공고)은 어떠세요|related jobs|similar jobs",re.I)
 def job_text(page,title):
-    """Text from the posting's title onward; "" when the page is only an application shell."""
+    """The posting's own text from its title onward; "" when the page does not show it."""
     description=next(structured(page.jsonld),{}).get("description")
     if description: return str(description)
-    for i in reversed([i for i,x in enumerate(page.body) if norm(title) in norm(x)]):
-        text="\n".join(page.body[i:])
-        if len(norm(text))>=300: return text
+    for i,x in enumerate(page.body):
+        if norm(title) not in norm(x): continue
+        text=RELATED_JOBS.split("\n".join(page.body[i:]),maxsplit=1)[0]
+        if len(norm(text))>=300 and JOB_SECTION.search(text): return text
+        return "" # Later mentions of the title are menus or lists of other jobs.
     return ""
 
 def render(url):
@@ -155,7 +160,8 @@ def render(url):
 
 def listed_page(src,job,browser):
     """(detail page carrying the listing's facts, whether the posting text itself was read)."""
-    page=fetch(job["url"]); text=job_text(page,job["title"])
+    page=fetch(job["url"]); listed=job.get("_text") or ""
+    text=listed if len(norm(listed))>=100 else job_text(page,job["title"])
     if not text and browser:
         page=render(job["url"]); text=job_text(page,job["title"])
     facts={k:v for k,v in job.items() if not k.startswith("_")}
@@ -356,7 +362,7 @@ def collect(src, args, sheet):
             job=next(structured(page.jsonld),{}) if row else {}
             text=job.get("description") or "\n".join(page.body)
             # English years of experience only from the posting itself, not from a whole page.
-            limit,why=eligibility.strictest(eligibility.graduation_check(title,text),eligibility.experience_check(row[3],job.get("description"))) if row else ("","")
+            limit,why=eligibility.strictest(eligibility.graduation_check(title,text),eligibility.degree_check(title,text),eligibility.experience_check(row[3],job.get("description"))) if row else ("","")
             if row and (row[14]=="하" or business_only(row[3])):
                 # Policy: non-technical work is counted, never stored, assistant and contract jobs included.
                 nontech+=1; limit,why="제외","비기술 직무"
