@@ -236,11 +236,11 @@ def classify_detail(src,url,label,page):
         qual=qual or pick_text(body,r"자격요건\s+",r"우대사항|상세 정보 더 보기|마감일|기술 스택",800)
         locobj=job.get("jobLocation") or []
         if isinstance(locobj,dict):locobj=[locobj]
-        addresses=[x.get("address",{}) for x in locobj if isinstance(x,dict)]
+        addresses=[x.get("address",{}) for x in locobj if isinstance(x,dict)] if isinstance(locobj,list) else []
         addresses=[x for x in addresses if isinstance(x,dict)]
-        foreign=[a for a in addresses if a.get("addressCountry") and str(a["addressCountry"]).upper() not in ("KR","KOR","KOREA","SOUTH KOREA","REPUBLIC OF KOREA","한국","대한민국")]
+        foreign=[a for a in addresses if eligibility.address_country(a) and eligibility.address_country(a) not in eligibility.KOREA]
         if addresses and len(foreign)==len(addresses):return None,"해외 근무 제외"
-        loc=loc or (jobkorea_location(page,[a for a in addresses if a not in foreign]) if key=="jobkorea" else "; ".join(norm(str(a.get("addressRegion",""))+" "+str(a.get("addressLocality",""))) for a in addresses if a not in foreign).strip("; "))
+        loc=loc or (jobkorea_location(page,[a for a in addresses if a not in foreign]) if key=="jobkorea" else "; ".join(dict.fromkeys(place for a in addresses if a not in foreign and (place:=eligibility.address_text(a)))))
         kinds=job.get("employmentType") or ""
         kind=kind or ", ".join(str(x) for x in kinds) if isinstance(kinds,list) else kind or str(kinds)
         kind={"FULL_TIME":"정규직","INTERN":"인턴","CONTRACTOR":"계약직","TEMPORARY":"기간제"}.get(kind,kind)

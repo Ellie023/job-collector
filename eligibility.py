@@ -10,9 +10,11 @@ from pathlib import Path
 
 GRADUATION = (2027, 2)
 REQUIRED_SECTION = r"(?:자격\s*요건|지원\s*자격|필수\s*(?:자격|사항|요건)|(?:basic|minimum|required) qualifications)"
-HEAD = r"(?:우대\s*(?:사항|조건|자격)|"+REQUIRED_SECTION+r"|주요\s*업무|담당\s*업무|preferred qualifications|nice to have|(?:key |job )?responsibilities|what you(?:'ll| will) do)"
+NON_REQUIREMENT_SECTION = r"(?:about (?:the company|us|the team)|company (?:overview|profile|introduction)|our values|recruitment process|회사\s*소개|기업\s*소개|팀\s*소개|복리후생|채용\s*절차|전형\s*절차)"
+HEAD = r"(?:우대\s*(?:사항|조건|자격)|"+REQUIRED_SECTION+r"|주요\s*업무|담당\s*업무|preferred qualifications|nice to have|(?:key |job )?responsibilities|what you(?:'ll| will) do|"+NON_REQUIREMENT_SECTION+r")"
 PREFERRED_HEAD = re.compile(r"^\W*(?:우대\s*(?:사항|조건|자격)|preferred qualifications|nice to have)", re.I)
 REQUIRED_HEAD = re.compile(r"^\W*"+REQUIRED_SECTION, re.I)
+NON_REQUIREMENT_HEAD = re.compile(r"^\W*"+NON_REQUIREMENT_SECTION, re.I)
 OTHER_HEAD = re.compile(r"^\W*"+HEAD, re.I)
 PREFERRED = re.compile(r"우대|선호|preferred|a plus\b", re.I)
 DEGREE = re.compile(r"(?:석사|박사|석[·/]?박사)\s*(?:학위)?\s*(?:이상|필수|소지|취득|졸업|학위자|\(?예정)|(?:master'?s|ph\.?d\.?|doctoral)\s*(?:degree)?\s*(?:is\s*)?(?:required|or higher)", re.I)
@@ -98,8 +100,13 @@ def graduation_check(*texts):
 YEARS = re.compile(r"(?<![\d.])(?<!\d[-–~])(?<!\d [-–~] )(\d{1,2})\s*(?:\+|or more)?\s*(?:(?:[-–—~]|to)\s*\d{1,2}\s*\+?\s*)?(?:years?|yrs?)\b", re.I)
 ENGLISH_REQUIRED = re.compile(r"\bat least\b|\bmin(?:imum|\.)|\brequir|\bmust\b|\d\s*\+|\bor more\b|^\W*\d", re.I)
 
+def employer_experience(line):
+    """Experience attributed to the employer or team is not an applicant qualification."""
+    return bool(re.search(r"\b(?:our|the)\s+(?:company|team|organization|employees|founders)\s+(?:has|have|brings?|possesses?|with)\b", line, re.I)) and not re.search(
+        r"\b(?:you|applicants?|candidates?)\s+(?:must|need|should|are required)\b", line, re.I)
+
 def english_experience(line, required_section=False):
-    if not re.search(r"\bexperience\b", line, re.I) or not (required_section or ENGLISH_REQUIRED.search(line)) or OPEN_TO_NEW.search(line):
+    if employer_experience(line) or not re.search(r"\bexperience\b", line, re.I) or not (required_section or ENGLISH_REQUIRED.search(line)) or OPEN_TO_NEW.search(line):
         return False
     return any(int(m[1]) >= 1 and not re.search(r"(?:up to|at most|no more than|less than|under|within|maximum(?: of)?)\s*$", line[:m.start()], re.I)
                for m in YEARS.finditer(line))
@@ -109,6 +116,7 @@ def experience_check(title, *texts):
     if not any(english_experience(line, required) for text in (title, *texts) for line, required in _section_segments(text)):
         return "", ""
     junior = re.search(r"신입|인턴|\b(?:intern(?:ship)?|junior)\b", str(title or ""), re.I) or OPEN_TO_NEW.search(str(title or ""))
+    junior = junior or any(OPEN_TO_NEW.search(line) and not NEW_REFUSED.search(line) for text in texts for line in segments(text))
     return ("검토", "신입·경력 조건 상충") if junior else ("제외", "경력 필수")
 
 def strictest(*results):
@@ -127,6 +135,22 @@ KOREA = {"KR", "KOR", "KOREA", "SOUTH KOREA", "REPUBLIC OF KOREA", "대한민국
 SIZE = re.compile(r"(?:기업\s*(?:형태|구분|규모)|회사\s*규모)\s*[:：]?\s*")
 SIZE_VALUE = re.compile(r"(?:\d{1,4}\s*대기업|대기업|중견기업|중소기업|소기업|스타트업)(?=$|[\s,;/|()·])")
 SIZE_RELATION = re.compile(r"^\s*\(?\s*(?:계열사|계열회사|자회사|협력사|고객사)")
+OTHER_SIZE_OWNER = re.compile(r"(?:고객사|협력사|발주사|거래처|관계사|모회사|자회사|계열사|원청사)(?:의|\s*정보)?[\s:：·/-]*$", re.I)
+SIZE_QUALIFIER = re.compile(r"^\s*\(([^()]*)\)")
+
+def address_country(address):
+    country = address.get("addressCountry") or ""
+    return str(country.get("name", "") if isinstance(country, dict) else country).strip().upper()
+
+def address_text(address):
+    region = " ".join(str(address.get(k) or "") for k in ("addressRegion", "addressLocality"))
+    street = str(address.get("streetAddress") or "")
+    # A generic region/country or ambiguous locality must not hide a province
+    # explicitly provided in the work street address.
+    if not region.strip() or (street and not (METRO_REGION.search(region) or PROVINCES.search(region))
+                              and (METRO_REGION.search(street) or PROVINCES.search(street))):
+        region = street
+    return " ".join(region.split())
 
 def job_places(job):
     """Korean workplaces of a JobPosting. Without a country the address itself must name a Korean region."""
@@ -136,10 +160,8 @@ def job_places(job):
         address = place.get("address") if isinstance(place, dict) else None
         if not isinstance(address, dict):
             continue
-        country = address.get("addressCountry") or ""
-        country = str(country.get("name", "") if isinstance(country, dict) else country).strip().upper()
-        text = " ".join(str(address.get(k) or "") for k in ("addressRegion", "addressLocality"))
-        text = " ".join((text if text.strip() else str(address.get("streetAddress") or "")).split())
+        country = address_country(address)
+        text = address_text(address)
         if text and (country in KOREA or not country and (METRO.search(text) or PROVINCES.search(text))):
             out.append(text)
     return list(dict.fromkeys(out))
@@ -149,14 +171,26 @@ def company_size(text):
     text = str(text or "")
     kinds = set()
     for label in SIZE.finditer(text):
+        if OTHER_SIZE_OWNER.search(text[:label.start()]):
+            continue
         rest = text[label.end():]
         # Only a value immediately after the field counts; never search nearby
         # recommendation/qualification text. Adjacent values can be conflicting.
         while (value := SIZE_VALUE.match(rest)):
             rest = rest[value.end():]
             if SIZE_RELATION.match(rest):
-                break  # A group/customer relationship does not prove employer size.
+                # The relationship may instead introduce the next, foreign-owner field.
+                next_label = SIZE.search(rest)
+                separate_field = next_label and OTHER_SIZE_OWNER.fullmatch(rest[:next_label.start()].strip())
+                if not separate_field:
+                    break  # A group/customer relationship does not prove employer size.
             kinds.add("large" if value[0].endswith("대기업") or value[0]=="중견기업" else "small")
+            # Parenthesized qualifiers must not hide a second, contradictory field value.
+            while (qualifier := SIZE_QUALIFIER.match(rest)):
+                nested = SIZE_VALUE.match(qualifier[1].strip())
+                if nested and not SIZE_RELATION.match(qualifier[1].strip()[nested.end():]):
+                    kinds.add("large" if nested[0].endswith("대기업") or nested[0]=="중견기업" else "small")
+                rest = rest[qualifier.end():]
             rest = rest.lstrip(" \t\r\n,;/|·")
     return kinds.pop() if len(kinds) == 1 else ""
 
@@ -171,6 +205,8 @@ def _targets():
 def targeted(company):
     """Employers this repository collects by name, wherever the job is."""
     from job_identity import same_employer
+    # Match an explicit corporate suffix without changing shared duplicate identity rules.
+    company = re.sub(r"\s+corp(?:oration)?\.?$", "", str(company or "").strip(), flags=re.I)
     return any(same_employer(company, name) for name in _targets())
 
 def metro_location(location):
@@ -196,7 +232,9 @@ FIXED_TERM = re.compile(
     r"\bfixed[- ]term\s+(?:role|position|appointment|employment|assignment|job|contract|of\s+\d+)"
     r"|\btemporary\s+(?:role|position|appointment|employment|assignment|job|contract)"
     r"|\b(?:employment|job type|employment type)\s*[:：]\s*(?:fixed[- ]term|temporary)\b"
-    r"|(?:고용형태|근무형태|채용형태)\s*[:：]?\s*(?:계약직|기간제)", re.I)
+    r"|(?:고용형태|근무형태|채용형태)\s*[:：]?\s*(?:계약직|기간제)"
+    r"|\b(?:employment|contract|appointment)\s+(?:period|duration|term)\s*[:：]\s*\d+\s*[- ]?\s*(?:months?|years?)\b"
+    r"|(?:고용|계약|근무)\s*기간\s*[:：]?\s*\d+\s*(?:개월|년)", re.I)
 
 def fixed_term(*texts):
     """Explicit employment wording, not incidental 'temporary' work tasks."""

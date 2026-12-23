@@ -48,15 +48,21 @@ class Eligibility(unittest.TestCase):
         for text in ("Required Qualifications\nExperience: 0-2 years of backend development",
                      "Required Qualifications\nExperience: up to 2 years",
                      "Required Qualifications\nJava\nPreferred Qualifications\nExperience: 3 years",
-                     "Required Qualifications\nJava\nResponsibilities\nOur team has 3 years of experience"):
+                     "Required Qualifications\nJava\nResponsibilities\nOur team has 3 years of experience",
+                     "신입 지원 가능\nRequired Qualifications\nJava\nAbout the company\nOur team has 10 years of experience building systems.",
+                     "Required Qualifications\nJava\nOur team has 10+ years of experience"):
             with self.subTest(text=text):
                 self.assertEqual(check("Backend Engineer", text), ("", ""))
+
+    def test_new_grad_in_description_conflicts_with_required_experience(self):
+        text = "신입 지원 가능\nRequired Qualifications\nExperience: 3 years of backend development"
+        self.assertEqual(check("백엔드 엔지니어", text)[0], "검토")
 
 class Region(unittest.TestCase):
     def test_policy(self):
         for args, kind in ((("서울 강남구", "A사"), ""), (("", "A사"), ""), (("부산 해운대구; 경기 성남시", "A사"), ""), (("화성시", "A사", "small"), ""), (("경기 광주시", "A사"), ""),
                            (("대전 유성구", "A사", "large"), ""), (("대전 유성구", "A사", "small"), "제외"), (("대전 유성구", "A사"), "검토"), (("전국", "A사"), "검토"),
-                           (("울산", "현대오토에버"), ""), (("제주", "카카오"), ""), (("제주", "Kakao Corp."), "검토")):
+                           (("울산", "현대오토에버"), ""), (("제주", "카카오"), ""), (("제주", "Kakao Corp."), "")):
             with self.subTest(args): self.assertEqual(e.region_check(*args)[0], kind)
     def test_explicit_region_overrides_ambiguous_locality(self):
         for location, expected in (("부산 서구 송도", "제외"), ("부산 서구 송도, Korea", "제외"),
@@ -75,10 +81,20 @@ class Region(unittest.TestCase):
                      "기업형태 알 수 없음 추천 채용 중견기업",
                      "기업형태 미공개 대기업 고객사",
                      "기업형태 대기업 중소기업",
-                     "기업규모 대기업 계열사"):
+                     "기업규모 대기업 계열사",
+                     "채용사 기업규모 미확인 고객사 기업규모 대기업",
+                     "고객사의 기업규모: 중견기업",
+                     "협력사 정보: 회사 규모 대기업",
+                     "기업규모 대기업 (상장) / 중소기업",
+                     "기업규모 중소기업(상장), 대기업",
+                     "기업규모 대기업(중소기업)"):
             with self.subTest(text=text):
                 self.assertEqual(e.company_size(text), "")
         self.assertEqual(e.company_size("기업형태:\n중견기업\n우대사항 대기업 경험"), "large")
+        self.assertEqual(e.company_size("기업규모 중견기업 (상장)"), "large")
+        self.assertEqual(e.company_size("고객사 기업규모 대기업 채용사 기업규모 중소기업"), "small")
+        self.assertEqual(e.company_size("기업규모 중소기업 고객사 기업규모 대기업"), "small")
+        self.assertEqual(e.company_size("기업규모 중소기업(대기업 계열사)"), "small")
     def test_places(self):
         def place(**a): return {"address": a}
         self.assertEqual(e.job_places({"jobLocation": place(addressCountry={"name": "KR"}, addressRegion="서울")}), ["서울"])
@@ -88,13 +104,15 @@ class Region(unittest.TestCase):
             self.assertEqual(e.employment_kind(value), kind)
     def test_explicit_fixed_term_overrides_full_time(self):
         for text in ("This is a 12-month fixed-term position.", "This is a temporary role.",
-                     "Employment is for a fixed term of 12 months.", "고용형태: 기간제"):
+                     "Employment is for a fixed term of 12 months.", "고용형태: 기간제",
+                     "Employment period: 12 months.", "계약기간: 1년", "근무기간: 12개월"):
             with self.subTest(text=text):
                 self.assertEqual(e.employment_kind("FULL_TIME", text), "계약직")
                 self.assertEqual(e.employment_kind("INTERN", text), "인턴")
         for text in ("Build temporary test environments.", "This is not a fixed-term position.",
                      "Preferred Qualifications\nPrior experience in a temporary role.",
-                     "Experience in a fixed-term position is helpful."):
+                     "Experience in a fixed-term position is helpful.",
+                     "Probation period: 3 months.", "Project duration: 12 months."):
             self.assertEqual(e.employment_kind("FULL_TIME", text), "정규직", text)
 
 OK, NO, ASK = "신입 백엔드 서버 개발", "신입 백엔드 서버 개발<br>2026년 8월 이전 졸업자만 지원", "신입 백엔드 서버 개발<br>2026년 8월 졸업자"
@@ -136,6 +154,8 @@ class Collectors(unittest.TestCase):
             ("기업형태 중소기업", "부산 서구 송도", 0, 0),
             ("기업규모 미확인 우대사항 대기업 근무 경험", "부산 해운대구", 0, 1),
             ("기업형태 대기업", "부산 해운대구", 1, 0),
+            ("채용사 기업규모 미확인 고객사 기업규모 대기업", "부산 해운대구", 0, 1),
+            ("기업규모 대기업 (상장) / 중소기업", "부산 해운대구", 0, 1),
         ):
             with self.subTest(body=body, region=region):
                 page = posting(body=body, jobLocation={"address":{"addressCountry":"KR","addressRegion":region}})
@@ -144,6 +164,56 @@ class Collectors(unittest.TestCase):
                 with patch.object(pc, "fetch_page", return_value=(page, "")), patch.object(pc.time, "sleep"):
                     pc.run_source(source("원티드"), SimpleNamespace(detail_url=[URL], max_details=2), s, {}, lambda:None, [])
                 self.assertEqual((s.save.call_count, s.hold.call_count), (saved, held))
+    def test_platform_street_address_and_designated_alias(self):
+        for name, body, address, saved, held in (
+            ("테스트기업", "기업규모 중소기업", {"streetAddress":"대전 유성구 대학로"}, 0, 0),
+            ("테스트기업", "기업규모 미확인", {"streetAddress":"대전 유성구 대학로"}, 0, 1),
+            ("테스트기업", "기업규모 중견기업", {"streetAddress":"대전 유성구 대학로"}, 1, 0),
+            ("테스트기업", "기업규모 중소기업", {"streetAddress":"서울 강남구"}, 1, 0),
+            ("테스트기업", "기업규모 중소기업", {"addressRegion":"한국","streetAddress":"부산 서구 송도"}, 0, 0),
+            ("Kakao Corp.", "기업규모 미확인", {"addressRegion":"제주"}, 1, 0),
+        ):
+            with self.subTest(name=name, body=body, address=address):
+                page=posting(company=name, body=body, jobLocation={"address":{"addressCountry":{"name":"KR"}, **address}})
+                page.final_url=URL
+                s=self.sheet(); s.save.return_value="saved"
+                with patch.object(pc,"fetch_page",return_value=(page,"")), patch.object(pc.time,"sleep"):
+                    pc.run_source(source("원티드"),SimpleNamespace(detail_url=[URL],max_details=2),s,{},lambda:None,[])
+                self.assertEqual((s.save.call_count,s.hold.call_count),(saved,held))
+                if saved: self.assertEqual(s.save.call_args.args[0][12], next(iter(address.values())))
+                if held: self.assertEqual(s.hold.call_args.args[0][12], next(iter(address.values())))
+
+    def test_deep_regional_abbreviation_uses_common_policy(self):
+        src=next(x for x in json.loads((d.ROOT/"deep_sources.json").read_text()) if x["company"]=="슈퍼루키")
+        for location in ("충남 천안시", "충청남도 천안시", "경북 포항시", "천안시"):
+            for size,saved,held in (("중소기업",0,0),("미확인",0,1),("중견기업",1,0)):
+                with self.subTest(location=location,size=size):
+                    item=("https://www.superookie.com/jobs/abcdef0123456789abcdef01","백엔드 개발자 신입",
+                          dict(text="신입 백엔드 서버 개발. 기업규모 "+size,location=location,company="테스트기업",employment="FULL_TIME"))
+                    s=self.sheet()
+                    with patch.object(d,"source_listing",return_value=([item],True,[],True)):
+                        result=d.collect_source(src,SimpleNamespace(max_details=10),s)
+                    self.assertEqual((s.save.call_count,s.hold.call_count),(saved,held))
+                    self.assertFalse(result["store_error"])
+        self.assertEqual(d.location_text("근무지: 충남 천안시"),"충남 천안시")
+        self.assertEqual(d.location_text("근무지역: 충남 천안시"),"충남 천안시")
+        self.assertEqual(d.location_of({"jobLocation":{"address":{"addressCountry":"KR","streetAddress":"대전 유성구"}}}),"대전 유성구 한국")
+
+    def test_company_introduction_is_not_applicant_experience(self):
+        text="신입 지원 가능\nRequired Qualifications\nJava\nAbout the company\nOur team has 10 years of experience building systems."
+        for description,saved,held in (
+            (text,1,0),
+            ("신입 지원 가능\nRequired Qualifications\nExperience: 3 years of backend development",0,1),
+        ):
+            with self.subTest(description=description):
+                page=posting(title="백엔드 엔지니어",body="기업규모 중견기업",description=description,
+                             jobLocation={"address":{"addressCountry":"KR","addressRegion":"부산 해운대구"}})
+                page.final_url=URL
+                s=self.sheet(); s.save.return_value="saved"
+                with patch.object(pc,"fetch_page",return_value=(page,"")), patch.object(pc.time,"sleep"):
+                    pc.run_source(source("원티드"),SimpleNamespace(detail_url=[URL],max_details=2),s,{},lambda:None,[])
+                self.assertEqual((s.save.call_count,s.hold.call_count),(saved,held))
+
     def test_collectors_label_explicit_fixed_term_not_regular(self):
         text = "Backend API development. This is a 12-month fixed-term position."
         url = "https://careers.daangn.com/jobs/role/1"
