@@ -56,9 +56,10 @@ def extract(html, url):
     for href,label in p.links:
         u=urllib.parse.urljoin(url,href)
         pu=urllib.parse.urlsplit(u)
-        if pu.scheme=="https" and pu.hostname==host and not pu.username and not pu.password and (DETAIL.search(label) or re.search(r"(?:prgmDtl|wr_id=|articleNo=|p_process=select-board-view)", u)):
+        if pu.scheme=="https" and pu.hostname==host and not pu.username and not pu.password and (DETAIL.search(label) or re.search(r"(?:prgmDtl|wr_id=|rm_ix=|articleNo=|p_process=select-board-view)", u)):
             u=urllib.parse.urldefrag(u)[0]
             if u!=url and u not in links: links.append(u)
+    links.sort(key=lambda u:not bool(re.search(r"prgmDtl|wr_id=|rm_ix=|articleNo=|p_process=select-board-view",u)))
     return evidence,links[:8]
 
 def fetch(url, timeout=15):
