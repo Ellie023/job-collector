@@ -243,6 +243,13 @@ class RepairTests(unittest.TestCase):
             return [(c,c) for c in data.get(page,"")],10
         with patch("deadline_sources.time.sleep"): records,complete=ds.paged(load,start=1)
         self.assertTrue(complete); self.assertEqual("".join(sorted(records)),"abcdefghij")
+    def test_closed_row_is_not_due(self):
+        row=pad(["id","A","1","t"]);row[8]=46379;row[9]="마감";row[10]="인턴"
+        class Fake:
+            def read(self,tab,range_): return [HEAD,row] if tab==DB else []
+        with patch("deadline_recheck.source_search",lambda src,*a,**k:([],{"source":src["company"],"status":"검색 성공","reason":"","dated":0})):
+            stats=run(Fake(),NOW,listings=Listings(lambda url,hosts:{}))
+        self.assertEqual((stats["due"],stats["complete"]),(0,True))
     def test_wanted_closed_phrase(self):
         self.assertTrue(posting_closed(page_of("<p>해당 공고는 마감된 공고입니다.</p>")))
     def test_mixed_employment_types_are_rechecked(self):

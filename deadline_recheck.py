@@ -783,7 +783,8 @@ def run(sheet,current,write=False,limit=8,browser=None,listings=None):
     for number,raw in enumerate(rows[1:],2):
         row=pad(raw)
         wanted,unclear=due_kind(row[10])
-        if not wanted or not row[0] or not date_in_window(row[8],current.date()):
+        # A row already closed needs no further deadline check.
+        if not wanted or not row[0] or str(row[9]).strip() in CLOSED or not date_in_window(row[8],current.date()):
             continue
         stats["due_type_unconfirmed"]+=unclear
         stats["due"]+=1
@@ -864,7 +865,7 @@ def run(sheet,current,write=False,limit=8,browser=None,listings=None):
         if write:
             try:
                 sheet.append_verified(HISTORY,"A:I",[current.strftime("%Y-%m-%d %H:%M:%S"),TASK,src["company"],
-                    report["status"],report["reason"],"전체 목록" if report["status"]=="검색 성공" else "부분 확인",report["dated"],report.get("checked",0),f"신규 저장·재조회 {saved}건"])
+                    report["status"],report["reason"],"0" if report["status"]=="검색 성공" else "미확인",report["dated"],report.get("checked",0),f"신규 저장·재조회 {saved}건"])
             except Exception:
                 stats["write_errors"]+=1
     stats["morning_skipped"]=len([s for s in core if s["company"] in done])
