@@ -776,9 +776,12 @@ def official_evidence(row,src,name,listings,browser):
     return job
 
 def verdict(stats):
-    """0 full; 2 partial; 3 write error, or rows were due but not one could be verified."""
+    """0 full; 2 partial; 3 write or source run error, or nothing could be checked."""
     if stats["complete"]:
         return 0
+    states=[s["status"] for s in stats.get("sources",[])]
+    if "실행 오류" in states or states and all(s=="접근 실패" for s in states):
+        return 3
     checked=stats["official_verified"]+stats["auxiliary_verified"]
     return 3 if stats["write_errors"] or (stats["due"] and not checked) else 2
 

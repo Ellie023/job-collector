@@ -137,7 +137,14 @@ jobs:
         if: always()
         env:
           REQUESTED_SOURCE: ${{ matrix.name }}
-        run: python platform_report.py summarize --path platform-report.json --source "$REQUESTED_SOURCE"
+        run: python platform_report.py summarize --path platform-report.json --source "$REQUESTED_SOURCE" --status-out "platform-status-${{ matrix.id }}.json"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: platform-status-${{ matrix.id }}
+          path: platform-status-${{ matrix.id }}.json # Status word only.
+          if-no-files-found: warn
+          retention-days: 1
       - uses: actions/upload-artifact@v4
         if: always() && steps.recovery-key.outputs.available == 'true' && hashFiles('platform-recovery.enc') != ''
         with:
@@ -148,3 +155,22 @@ jobs:
       - name: Remove local report files
         if: always()
         run: rm -f platform-report.json platform-report.json.tmp platform-recovery.enc previous/platform-recovery.enc
+  verify:
+    # One blocked source is a warning; every source blocked is a failure.
+    name: At least one source reachable
+    needs: [plan, collect]
+    if: ${{ !cancelled() && needs.plan.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements.txt
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: platform-status-*
+          path: statuses
+          merge-multiple: true
+      - run: python platform_report.py verify --path statuses
