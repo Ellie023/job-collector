@@ -31,7 +31,7 @@ def sources():
       make("인크루트 장애인채용","incruit",[query(INC,occ3=16151,rgn2=11,person="05"),query(INC,person="05")],r"(?:jobpost.asp\?[^#]*job=\d+|/jobs/\d+)",["job.incruit.com","lab.incruit.com","jlab.incruit.com"],disability=True),
       make("잡코리아(장애인 IT)","jobkorea",[query(JK,stext="장애인 "+w) for w in TECH_WORDS],r"/Recruit/GI_Read/\d+",JK_HOST,disability=True),
       make("사람인(장애인 IT)","saramin",[query(SARAMIN,searchword="장애인 "+w) for w in TECH_WORDS],r"rec_idx=\d+",SARAMIN_HOST,disability=True),
-      make("한국장애인고용공단","kead",[query(KEAD,searchKeyword=w,pageIndex=p,recordCountPerPage=10) for w in TECH_WORDS for p in (1,2)],r"bbsView.do\?[^#]*bbsCnId=\d+",["www.kead.or.kr"],disability=True,official=True),
+      make("한국장애인고용공단","kead",[query(KEAD,bbsCode="jobinfo",bbsNm="채용정보",bbsCnId="",registDeptCode="",adt2Code="",adt3Code="",adt1Code="",searchKeyword=w,pageIndex=p,recordCountPerPage=10) for w in TECH_WORDS for p in (1,2)],r"bbsView.do\?[^#]*bbsCnId=\d+",["www.kead.or.kr"],disability=True,official=True),
     ]
     core=json.loads((Path(__file__).parent/"sources.json").read_text())
     for item in core:
