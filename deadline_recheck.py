@@ -6,6 +6,9 @@ import json
 import os
 import re
 import sys
+import uuid
+import secrets
+import urllib.error
 import urllib.parse as u
 import urllib.request as req
 from pathlib import Path
@@ -50,6 +53,40 @@ def safe_url(url):
 def authorized(url, allowed):
     return safe_url(url) and host(url) in allowed
 
+class AuditHTML(HTML):
+    """Retain visible headings and title metadata for strict detail identity."""
+    def __init__(self):
+        super().__init__()
+        self.headings=[]
+        self.meta={}
+        self._heading=None
+        self._title=None
+        self.document_title=""
+    def handle_starttag(self,tag,attrs):
+        super().handle_starttag(tag,attrs)
+        if self.skip:
+            return
+        a=dict(attrs)
+        if tag=="title": self._title=[]
+        if tag in ("h1","h2","h3"):
+            self._heading=(tag,[])
+        if tag=="meta":
+            key=a.get("property") or a.get("name") or a.get("itemprop")
+            if key and a.get("content"):
+                self.meta.setdefault(key,a["content"])
+    def handle_data(self,data):
+        super().handle_data(data)
+        if not self.skip and self._title is not None: self._title.append(data)
+        if not self.skip and self._heading:
+            self._heading[1].append(data)
+    def handle_endtag(self,tag):
+        if tag=="title" and self._title is not None:
+            self.document_title=norm(" ".join(self._title)); self._title=None
+        if self._heading and self._heading[0]==tag:
+            self.headings.append(norm(" ".join(self._heading[1])))
+            self._heading=None
+        super().handle_endtag(tag)
+
 class Redirect(req.HTTPRedirectHandler):
     def __init__(self, allowed):
         self.allowed = allowed
@@ -72,9 +109,56 @@ def fetch_page(url, allowed):
         data = response.read(2_000_001)
         if len(data) > 2_000_000:
             raise ValueError("page exceeds limit")
-        page = HTML()
+        page = AuditHTML()
         page.feed(data.decode(response.headers.get_content_charset() or "utf-8", errors="replace"))
         return final, page
+
+class BrowserFallback:
+    """Only render public, successfully fetched pages; never bypass HTTP denial."""
+    def __init__(self, enabled=False):
+        self.enabled=enabled
+        self.runtime=None
+        self.browser=None
+        self.attempts=0
+        self.success=0
+    def render(self,url,allowed):
+        if not self.enabled or not authorized(url,allowed):
+            raise ValueError("browser rendering unavailable")
+        self.attempts+=1
+        if self.browser is None:
+            from playwright.sync_api import sync_playwright
+            self.runtime=sync_playwright().start()
+            self.browser=self.runtime.chromium.launch(headless=True)
+        context=self.browser.new_context()
+        page=context.new_page()
+        def route_request(route):
+            request=route.request
+            if request.is_navigation_request() and request.frame==page.main_frame and not authorized(request.url,allowed):
+                route.abort()
+            else:
+                route.continue_()
+        page.route("**/*",route_request)
+        try:
+            response=page.goto(url,wait_until="domcontentloaded",timeout=15000)
+            if response is None or response.status>=400:
+                raise ValueError("browser HTTP unavailable")
+            page.wait_for_timeout(1500)
+            if not authorized(page.url,allowed):
+                raise ValueError("untrusted browser URL")
+            rendered=page.content()
+            if len(rendered)>5_000_000:
+                raise ValueError("rendered page exceeds limit")
+            parsed=AuditHTML()
+            parsed.feed(rendered)
+            self.success+=1
+            return page.url,parsed
+        finally:
+            context.close()
+    def close(self):
+        if self.browser:
+            self.browser.close()
+        if self.runtime:
+            self.runtime.stop()
 
 def parse_deadline(raw):
     """Return (KST serial, exact aware instant or None, evidence label)."""
@@ -127,6 +211,53 @@ def exact_job(page, url, title=None):
         return None
     return job
 
+def heading_matches(page,title):
+    return any(normalized_title(h)==normalized_title(str(title))
+               for h in [*page.h1,*getattr(page,"headings",[])])
+
+def company_matches(page,company):
+    body=norm(" ".join(page.body))
+    return bool(re.search(r"(?<![\w])"+re.escape(str(company))+r"(?![\w])",body))
+
+def labeled_date(page):
+    """Read labelled full-year dates; do not invent missing year, time, or timezone."""
+    body=norm(" ".join(page.body))
+    matches=re.findall(r"(?:마감일시|접수마감일|접수\s*마감|마감일|지원\s*마감|Application deadline|Closing date)\s*[:：]?\s*~?\s*(20\d{2})[.년\-/]\s*(\d{1,2})[.월\-/]\s*(\d{1,2})(?:일)?(?:\.?(?:\s*\([월화수목금토일]\))?)",body,re.I)
+    if len(set(matches))!=1:
+        return None
+    try:
+        y,m,d=map(int,matches[0])
+        return dt.date(y,m,d).isoformat()
+    except ValueError:
+        return None
+
+def official_detail(page,url,row,src):
+    """Exact configured official posting, not a generic recruiting page."""
+    job=exact_job(page,url,str(row[3]))
+    aliases={norm(v).casefold() for v in [src["company"],*src.get("aliases",[])]}
+    if job:
+        org=job.get("hiringOrganization",{})
+        if isinstance(org,dict) and org.get("name") and norm(org["name"]).casefold() not in aliases:
+            return None
+        if not job.get("validThrough") and heading_matches(page,row[3]):
+            job=dict(job)
+            date=labeled_date(page)
+            if date: job["validThrough"]=date
+        return job
+    # Only explicit status labels on an exact title and employer's detail page.
+    if not heading_matches(page,row[3]) or not any(company_matches(page,a) for a in [src["company"],*src.get("aliases",[])]):
+        return None
+    date=labeled_date(page)
+    body=norm(" ".join(page.body))
+    statuses=re.findall(r"(?:접수\s*상태|채용\s*상태)\s*[:：]?\s*(접수\s*중|모집\s*중|접수\s*종료|채용\s*종료|마감됨)",body)
+    unique={re.sub(r"\s+","",v) for v in statuses}
+    state=None
+    if len(unique)==1:
+        state="open" if unique.pop() in {"접수중","모집중"} else "closed"
+    if date or state:
+        return {"title":str(row[3]),"validThrough":date,"jobStatus":state}
+    return None
+
 def evidence(job, current, official):
     raw = job.get("validThrough")
     parsed = parse_deadline(raw)
@@ -158,29 +289,29 @@ def proposed(row, job, current):
     if not parsed and not state:
         return {}
     patch["H"] = current.strftime("%Y-%m-%d %H:%M:%S")
-    patch["R"] = "공식 상세 JobPosting 확인; " + note + ("; 접수 상태 미확인" if not state else "")
+    patch["R"] = "공식 상세 공고 확인; " + note + ("; 접수 상태 미확인" if not state else "")
     if "I" in patch or "J" in patch:
         diff = ", ".join(f"{col}: {row[ord(col)-65]} → {patch[col]}" for col in ("I","J") if col in patch)
         patch["S"] = (str(row[18] or "") + "\n" + patch["H"] + " 공식 재점검 " + diff).strip()
     return patch
 
-def formula_row(sheet, number):
+def formula_row(sheet, number, tab=DB):
     return pad(sheet.api.values().get(spreadsheetId=sheet.id,
-        range=f"'{DB}'!A{number}:S{number}",valueRenderOption="FORMULA").execute(num_retries=2).get("values",[[]])[0])
+        range=f"'{tab}'!A{number}:S{number}",valueRenderOption="FORMULA").execute(num_retries=2).get("values",[[]])[0])
 
-def verified_patch(sheet, number, snapshot, patch):
+def verified_patch(sheet, number, snapshot, patch, tab=DB):
     if not set(patch) <= {"H","I","J","R","S"}:
         raise ValueError("protected column")
-    old = pad(sheet.read(DB,f"A{number}:S{number}")[0])
+    old = pad(sheet.read(tab,f"A{number}:S{number}")[0])
     if old != snapshot or not old[0]:
         raise RuntimeError("DB row changed; retry next run")
-    formulas = formula_row(sheet,number)
+    formulas = formula_row(sheet,number,tab)
     if any(isinstance(formulas[ord(c)-65],str) and formulas[ord(c)-65].startswith("=") for c in patch):
         raise RuntimeError("target contains formula; no write")
     sheet.api.values().batchUpdate(spreadsheetId=sheet.id,body={"valueInputOption":"RAW",
-        "data":[{"range":f"'{DB}'!{c}{number}","values":[[v]]} for c,v in patch.items()]}).execute(num_retries=0)
-    back = pad(sheet.read(DB,f"A{number}:S{number}")[0])
-    after = formula_row(sheet,number)
+        "data":[{"range":f"'{tab}'!{c}{number}","values":[[v]]} for c,v in patch.items()]}).execute(num_retries=0)
+    back = pad(sheet.read(tab,f"A{number}:S{number}")[0])
+    after = formula_row(sheet,number,tab)
     if any(back[ord(c)-65]!=v for c,v in patch.items()):
         raise RuntimeError("patch readback mismatch")
     if any(formulas[i]!=after[i] for i in range(19) if chr(i+65) not in patch):
@@ -215,6 +346,18 @@ AUX_DETAILS = {
     "원티드":r"/wd/\d+",
 }
 
+def platform_identity(name,url):
+    p=u.urlsplit(url)
+    if name=="사람인":
+        values=u.parse_qs(p.query).get("rec_idx",[])
+        if len(values)==1 and values[0].isdigit() and re.search(AUX_DETAILS[name],url,re.I):
+            return name,values[0]
+    if name in {"잡코리아","원티드"}:
+        match=re.search(AUX_DETAILS[name],p.path,re.I)
+        if match:
+            return name,match.group(0).rsplit("/",1)[-1]
+    return identity(url)
+
 def auxiliary_urls(row):
     out={}
     for url in re.findall(r"https://[^\s;|<>]+",str(row[18] or "")):
@@ -222,12 +365,13 @@ def auxiliary_urls(row):
         for name,base,pattern in PLATFORMS:
             allowed={host(base),*AUX_HOSTS.get(name,set())}
             if authorized(url,allowed) and re.search(AUX_DETAILS.get(name,pattern),url,re.I):
-                out.setdefault(identity(url),(name,url,allowed))
+                out.setdefault(platform_identity(name,url),(name,url,allowed))
     return list(out.values())
 
 def normalized_title(value):
     # Only common job-board display suffixes and whitespace, not arbitrary fuzzy matches.
     value=re.sub(r"\s*(?:모집|채용 공고|채용)\s*$","",norm(value))
+    value=re.sub(r"\s*\((?:SW|소프트웨어)\)","",value,flags=re.I)
     return re.sub(r"\s+","",value).casefold()
 
 def auxiliary_deadline(page,url,row):
@@ -236,38 +380,66 @@ def auxiliary_deadline(page,url,row):
         org=job.get("hiringOrganization",{})
         if isinstance(org,dict) and norm(org.get("name","")).casefold()==norm(str(row[1])).casefold():
             return parse_deadline(job.get("validThrough"))
-    # Public platform detail date label, only if the exact title and employer are visible.
-    if not any(normalized_title(h)==normalized_title(str(row[3])) for h in page.h1):
+    # Public platform detail date label; proof needs exact title and employer.
+    if not heading_matches(page,row[3]) or not company_matches(page,row[1]):
         return None
-    body=norm(" ".join(page.body))
-    if not re.search(r"(?<![\w])"+re.escape(str(row[1]))+r"(?![\w])",body):
-        return None
-    matches=re.findall(r"마감일\s*(20\d{2})[.\-/]\s*(\d{1,2})[.\-/]\s*(\d{1,2})(?:\s*\([월화수목금토일]\))?",body)
-    if len(set(matches))!=1:
-        return None
-    y,m,d=map(int,matches[0])
-    try:
-        return parse_deadline(dt.date(y,m,d).isoformat())
-    except ValueError:
-        return None
+    return parse_deadline(labeled_date(page))
 
-def revisit_auxiliary(row,fetch=fetch_page):
+# Explicitly bounded detail adapters. Title format is platform-specific; all
+# required employment/location labels must be present before a new row is proposed.
+BOARD_TITLE = {
+    "잡코리아":r"^(.+?)\s*채용\s*[-–]\s*(.+?)\s*\|\s*잡코리아$",
+    "원티드":r"^\[([^\]]+)\]\s*(.+?)\s*채용 공고\s*\|\s*원티드$",
+    "사람인":r"^\[([^\]]+)\]\s*(.+?)(?:\s*\(D-\d+\))?\s*[-–]\s*사람인$",
+}
+
+def board_detail(page,source,url):
+    title_pattern=BOARD_TITLE.get(source)
+    if not title_pattern:
+        return None  # JSON-LD remains supported on the other boards.
+    title_values=[getattr(page,"document_title",""),getattr(page,"meta",{}).get("og:title","")]
+    matches=[re.fullmatch(title_pattern,t) for t in title_values if t]
+    matches=[m for m in matches if m]
+    if not matches:
+        return None
+    company,title=map(norm,matches[0].groups())
+    if not heading_matches(page,title) or not company_matches(page,company):
+        return None
+    date=labeled_date(page)
+    if not date:
+        return None
+    text=norm(" ".join(page.body))
+    career=re.search(r"(?:경력|지원자격)\s*[:：]?\s*(신입(?:\s*이상)?|경력\s*무관|경력무관)",text)
+    kind=re.search(r"(?:고용형태|근무형태)\s*[:：]?\s*(정규직|채용연계형 인턴|전환형 인턴|체험형 인턴|인턴)",text)
+    place=re.search(r"(?:근무지주소|근무지역|근무지|지역)\s*[:：]?\s*(서울|경기|인천)(?:특별시|광역시|도)?\s*([가-힣]{1,8}(?:구|시|군))?",text)
+    if not career or not kind or not place:
+        return None
+    return {"title":title,"url":url,"validThrough":date,"identifier":{"value":str(platform_identity(source,url)[-1])},
+            "hiringOrganization":{"name":company},"employmentType":kind.group(1),
+            "description":career.group(1)+"; "+kind.group(1)+"; "+norm(" ".join(place.groups(default=""))),"labelOnly":True,
+            "jobLocation":{"address":{"addressCountry":"KR","addressRegion":place.group(1),"addressLocality":place.group(2) or ""}}}
+
+def revisit_auxiliary(row,fetch=fetch_page,browser=None):
     confirmed=[]
     attempts=0
     for name,url,allowed in auxiliary_urls(row):
         attempts+=1
         try:
             final,page=fetch(url,allowed)
-            if identity(final)!=identity(url):
+            if not authorized(final,allowed) or platform_identity(name,final)!=platform_identity(name,url):
                 continue
-            date=auxiliary_deadline(page,url,row)
+            date=auxiliary_deadline(page,final,row)
+            if not date and browser and browser.enabled:
+                final,page=browser.render(final,allowed)
+                if authorized(final,allowed) and platform_identity(name,final)==platform_identity(name,url):
+                    date=auxiliary_deadline(page,final,row)
             if date:
                 confirmed.append((name,date))
         except Exception:
             continue
     return attempts,confirmed
 
-def source_search(src, current, platform=False, key="", limit=8, fetch=fetch_page):
+def source_search(src, current, platform=False, key="", limit=8, fetch=fetch_page, browser=None):
     name, url, pattern = src["company"], src["url"], src["detail"]
     hosts = {host(url), *src.get("hosts",[])}
     if platform:
@@ -277,6 +449,12 @@ def source_search(src, current, platform=False, key="", limit=8, fetch=fetch_pag
     try:
         final,page = fetch(url,hosts)
         raw = [(u.urljoin(final,h),t) for h,t in page.links]
+        if browser and browser.enabled and not any(re.search(pattern,l,re.I) for l,t in raw):
+            try:
+                final,page=browser.render(final,hosts)
+                raw += [(u.urljoin(final,h),t) for h,t in page.links]
+            except Exception as exc:
+                errors.append("목록 렌더링 "+type(exc).__name__)
     except Exception as exc:
         raw = []
         errors.append("목록 "+type(exc).__name__)
@@ -287,7 +465,7 @@ def source_search(src, current, platform=False, key="", limit=8, fetch=fetch_pag
             except Exception as exc:
                 errors.append("날짜검색 "+type(exc).__name__)
     elif platform:
-        errors.append("날짜별 검색 API 미설정; 목록만")
+        errors.append("날짜별 검색 API 미설정; 목록/상세 날짜 확인만")
     for link,title in raw:
         try:
             if authorized(link,hosts) and identity(link)!=identity(url) and re.search(pattern,link,re.I):
@@ -300,7 +478,18 @@ def source_search(src, current, platform=False, key="", limit=8, fetch=fetch_pag
     for link,title in ordered[:limit]:
         try:
             final,page = fetch(link,hosts)
-            job = exact_job(page,link) if identity(final)==identity(link) else None
+            same_link=(platform_identity(name,final)==platform_identity(name,link)) if platform else identity(final)==identity(link)
+            job=exact_job(page,final) if same_link else None
+            if same_link and platform and not job: job=board_detail(page,name,final)
+            if same_link and browser and browser.enabled and not job:
+                final,page=browser.render(final,hosts)
+                same_link=(platform_identity(name,final)==platform_identity(name,link)) if platform else identity(final)==identity(link)
+                job=exact_job(page,final) if same_link else None
+                if same_link and platform and not job: job=board_detail(page,name,final)
+            if job and not job.get("validThrough"):
+                date=labeled_date(page)
+                if date:
+                    job=dict(job,validThrough=date)
             if not job:
                 errors.append("상세 구조/동일성 미확인")
                 continue
@@ -356,7 +545,7 @@ def candidate(src, link, job, current, platform):
         ("보조 출처; 공식 검증 필요" if platform else "공식 구조화 상세; 자격 추가 검토")+"; "+note,
         TASK+" | "+src["company"]+" | "+link]
 
-def run(sheet,current,write=False,limit=8):
+def run(sheet,current,write=False,limit=8,browser=None):
     rows=sheet.read(DB,"A:S")
     if not rows or rows[0]!=HEAD:
         raise RuntimeError("header mismatch")
@@ -364,8 +553,10 @@ def run(sheet,current,write=False,limit=8):
     sheet.read(COVER,"A:H")  # Existing coverage is read only; no morning overwrite.
     done=morning_done(history,current.date())
     core=json.loads((ROOT/"sources.json").read_text())
-    registry={s["company"]:s for s in core}
-    stats={"db_rows":len(rows)-1,"due":0,"official_verified":0,"auxiliary_attempts":0,"auxiliary_verified":0,"auxiliary_date_differences":0,"patches":0,"patches_verified":0,"unverified":0,"new_candidates":0,"saved":0,"duplicates":0,"write_errors":0,"sources":[]}
+    extra=json.loads((ROOT/"deadline_official_sources.json").read_text())
+    registry={alias:s for s in core+extra for alias in [s["company"],*s.get("aliases",[])]}
+    stats_official_registry=len(core)+len(extra)
+    stats={"db_rows":len(rows)-1,"official_registry":stats_official_registry,"due":0,"official_verified":0,"auxiliary_attempts":0,"auxiliary_verified":0,"auxiliary_date_differences":0,"patches":0,"patches_verified":0,"unverified":0,"new_candidates":0,"saved":0,"duplicates":0,"write_errors":0,"sources":[]}
     for number,raw in enumerate(rows[1:],2):
         row=pad(raw)
         if not date_in_window(row[8],current.date()) or not row[0] or not re.search(r"정규직|인턴|신입",str(row[10])) or re.search(r"계약직|어시스턴트",str(row[10])):
@@ -380,7 +571,10 @@ def run(sheet,current,write=False,limit=8):
             if not authorized(url,allowed) or not re.search(src["detail"],url,re.I):
                 raise ValueError("not trusted posting URL")
             final,page=fetch_page(url,allowed)
-            job=exact_job(page,url,str(row[3])) if identity(final)==identity(url) else None
+            job=official_detail(page,final,row,src) if identity(final)==identity(url) else None
+            if not job and browser and browser.enabled:
+                final,page=browser.render(final,allowed)
+                job=official_detail(page,final,row,src) if identity(final)==identity(url) else None
             if not job:
                 raise ValueError("posting identity unverified")
             patch=proposed(row,job,current)
@@ -396,7 +590,7 @@ def run(sheet,current,write=False,limit=8):
                     stats["write_errors"]+=1
         except Exception:
             stats["unverified"]+=1
-            attempted,confirmed=revisit_auxiliary(row)
+            attempted,confirmed=revisit_auxiliary(row,browser=browser)
             stats["auxiliary_attempts"]+=attempted
             stats["auxiliary_verified"]+=bool(confirmed)
             # Auxiliary evidence never overwrites official date or reception state.
@@ -413,11 +607,16 @@ def run(sheet,current,write=False,limit=8):
                     stats["write_errors"]+=1
     sources=[(dict(company=n,url=url,detail=p),True) for n,url,p in PLATFORMS]
     sources.extend((s,False) for s in core if s["company"] not in done)
+    due_companies={pad(raw)[1] for raw in rows[1:] if date_in_window(pad(raw)[8],current.date())}
+    sources.extend((s,False) for s in extra if any(a in due_companies for a in [s["company"],*s.get("aliases",[])]) and s["company"] not in done)
     for src,platform in sources:
         saved=0
         try:
-            found, report=source_search(src,current,platform,os.getenv("BRAVE_SEARCH_API_KEY",""),limit)
+            found, report=source_search(src,current,platform,os.getenv("BRAVE_SEARCH_API_KEY",""),limit,browser=browser)
+            report["label_only_review"]=sum(bool(j.get("labelOnly")) for _,j in found)
             for link,job in found:
+                if job.get("labelOnly"):
+                    continue  # qualifications/JD not complete enough to save
                 row=candidate(src,link,job,current,platform)
                 if not row:
                     continue
@@ -445,22 +644,63 @@ def run(sheet,current,write=False,limit=8):
             except Exception:
                 stats["write_errors"]+=1
     stats["morning_skipped"]=len([s for s in core if s["company"] in done])
+    stats["browser_attempts"]=browser.attempts if browser else 0
+    stats["browser_success"]=browser.success if browser else 0
     stats["complete"]=not stats["unverified"] and not stats["write_errors"] and all(s["status"]=="검색 성공" for s in stats["sources"])
     return stats
+
+def integration_test(sheet):
+    """Write synthetic data only into a newly created private temporary worksheet."""
+    name="_deadline_test_"+uuid.uuid4().hex
+    sid=secrets.randbelow(1_900_000_000)+100_000_000
+    def tabs():
+        return sheet.api.get(spreadsheetId=sheet.id,fields="sheets(properties(sheetId,title))").execute(num_retries=2).get("sheets",[])
+    try:
+        sheet.api.batchUpdate(spreadsheetId=sheet.id,body={"requests":[{"addSheet":{"properties":{"sheetId":sid,"title":name,"gridProperties":{"rowCount":10,"columnCount":19}}}}]}).execute(num_retries=0)
+        row=["test-"+uuid.uuid4().hex,"TEST","1","TEST","https://example.org/job/1","2026-12-01","2026-12-02","2026-12-23",46379,"접수 중","정규직","TEST","TEST","TEST","중","지원완료","미확인","TEST","test only"]
+        sheet.append_verified(name,"A:S",row)
+        sheet.api.values().update(spreadsheetId=sheet.id,range=f"'{name}'!N1",valueInputOption="USER_ENTERED",body={"values":[["=1+1"]]}).execute(num_retries=0)
+        snap=pad(sheet.read(name,"A1:S1")[0])
+        verified_patch(sheet,1,snap,{"I":46380,"J":"마감됨","R":"공식 테스트 근거"},tab=name)
+        if formula_row(sheet,1,name)[13]!="=1+1":
+            raise RuntimeError("test formula preservation failed")
+        try:
+            verified_patch(sheet,1,pad(sheet.read(name,"A1:S1")[0]),{"P":"미지원"},tab=name)
+        except ValueError:
+            pass
+        else:
+            raise RuntimeError("protected column accepted")
+        print("isolated integration test: append, reread, sparse patch, protected status and formula passed",flush=True)
+    finally:
+        # Only delete the exact id AND random title created by this run.
+        if any(t.get("properties",{}).get("sheetId")==sid and t.get("properties",{}).get("title")==name for t in tabs()):
+            sheet.api.batchUpdate(spreadsheetId=sheet.id,body={"requests":[{"deleteSheet":{"sheetId":sid}}]}).execute(num_retries=0)
+        if any(t.get("properties",{}).get("sheetId")==sid and t.get("properties",{}).get("title")==name for t in tabs()):
+            raise RuntimeError("temporary sheet cleanup failed")
+        print("isolated integration test: temporary sheet removed",flush=True)
 
 def main():
     ap=argparse.ArgumentParser()
     ap.add_argument("--write",action="store_true",help="Explicitly enable sparse verified updates and candidate append")
     ap.add_argument("--limit",type=int,default=8)
+    ap.add_argument("--browser",action="store_true")
+    ap.add_argument("--integration-test",action="store_true")
     args=ap.parse_args()
     if not 1<=args.limit<=50:
         ap.error("limit must be 1–50")
+    browser=BrowserFallback(args.browser)
     try:
-        stats=run(Sheet(),dt.datetime.now(KST),args.write,args.limit)
+        sheet=Sheet()
+        if args.integration_test:
+            integration_test(sheet)
+            return 0
+        stats=run(sheet,dt.datetime.now(KST),args.write,args.limit,browser)
         print(json.dumps(stats,ensure_ascii=False,indent=2))
         return 0 if stats["complete"] else 2
     except Exception as exc:
         print("재점검 실패: "+db_error(exc),file=sys.stderr)
         return 1
+    finally:
+        browser.close()
 if __name__=="__main__":
     sys.exit(main())
