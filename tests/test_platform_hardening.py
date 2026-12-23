@@ -16,12 +16,13 @@ def args(**k):return SimpleNamespace(**{"detail_url":None,"max_details":2,"max_q
 def row(title="백엔드 개발자",number="1",deadline="수시",company="A사"):
     return ["wanted-"+number,company,number,title,"미확인","","","",deadline]+[""]*9+["Python 원티드; "+link(number)]
 class Fake:
-    def __init__(self,rows=()):self.rows=[pc.HEAD,*rows];self.history=[]
-    def read(self,*a):return self.rows
-    def append_verified(self,tab,rng,r):self.rows.append(r)
+    def __init__(self,rows=()):self.rows=[pc.HEAD,*rows];self.history=[];self.notes=[]
+    def read(self,tab=pc.DB,*a):return self.rows if tab==pc.DB else self.notes
+    def append_verified(self,tab,rng,r):(self.rows if tab==pc.DB else self.notes).append(r)
     def record_platform(self,*a):self.history.append(a)
     save=pc.PlatformSheet.save
     known=pc.PlatformSheet.known
+    note_review=pc.PlatformSheet.note_review
 def run(fetch,items=(),sheet=None,recovery=(),seen=None,**k):
     r={}
     with patch("platform_collector.fetch_page",side_effect=fetch),patch("platform_collector.discover",return_value=(list(items),[],1,1)),patch("platform_collector.time.sleep"):
@@ -120,6 +121,7 @@ class Duplicates(unittest.TestCase):
         s=Fake([row("시니어 백엔드 개발자",company="테스트기업")])
         r=run(serve(title="백엔드 개발자"),[(link(2),"백엔드")],s)
         self.assertEqual((r["saved"],r["duplicates"],r["pending"],len(s.rows)),(0,0,[],2))
+        self.assertEqual([n[8] for n in s.notes],["백엔드 개발자 | "+link(2)])
         self.assertIn("유사",r["review"][0]["reason"]);self.assertEqual(r["review"][0]["url"],link(2))
 class ExitCodes(unittest.TestCase):
     def test_partial_and_failure_differ(self):

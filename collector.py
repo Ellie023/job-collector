@@ -13,12 +13,15 @@ from dataclasses import dataclass
 from html.parser import HTMLParser
 from pathlib import Path
 from zoneinfo import ZoneInfo
+import eligibility
+import job_identity
 
 ROOT = Path(__file__).parent
 KST = ZoneInfo("Asia/Seoul")
 DB = "전체 채용 공고 DB"
 COVER = "검색 커버리지"
 HISTORY = "검색 실패 이력"
+REVIEW_TASK = "공고 검토 대기"
 HEAD = ["공고 ID","기업","공고번호","직무","공식 URL","최초 발견일","공식 게시일","마지막 검증 KST","마감 일시 KST","접수 상태","고용형태","지원자격","근무지","JD","적합도","지원 상태","장애인 전형·우대","검증 상태","출처·변경 이력"]
 TECH = re.compile(r"백엔드|서버|클라우드|인프라|개발|엔지니어|시스템|네트워크|보안|데이터|자동화|테스트|아키텍|컴퓨팅|소프트웨어|임베디드|\b(?:AI|ML|SW|QA|SRE|DevOps|backend|software|engineer|developer|cloud|platform|technical|security|network|data|infrastructure|architect)\b", re.I)
 JUNIOR = re.compile(r"신입|인턴|경력\s*무관|초급|어시스턴트|주니어|\b(?:intern(?:ship)?|entry.level|junior|new.grad|graduate|assistant|associate)\b",re.I)
@@ -151,12 +154,7 @@ def classify(src,url,label,page):
     status="미확인"
     return [uid,src["company"],number,title,url,now().date().isoformat(),str(posting),stamp(),deadline,status,kind,"목록/직무명 기반 후보; 신입 허용·졸업·상세 자격 검토", "; ".join(locs) or "미확인",jd[:1000],aff,"미확인","우대 문구 확인" if re.search(r"장애인.{0,25}우대",body) else "미확인","공식 상세 본문 확인; 잠정 적합도; 실제 접수/지역/자격 미확인; "+note,"Python 수집 후보; "+src["url"]+" | "+url]
 
-def same(a,b):
-    def get(r,i): return str(r[i] or "") if len(r)>i else ""
-    if get(a,0) and get(a,0)==get(b,0): return True
-    if get(a,4) and get(b,4) and canonical(get(a,4))==canonical(get(b,4)): return True
-    if get(a,1)==get(b,1) and get(a,2) and get(a,2)==get(b,2) and norm(get(a,3)).casefold()==norm(get(b,3)).casefold(): return True
-    return get(a,1)==get(b,1) and bool(get(a,3)) and norm(get(a,3)).casefold()==norm(get(b,3)).casefold()
+def same(a,b): return job_identity.classify(a,b)=="duplicate"
 
 def db_error(exc):
     # Public Actions logs must not expose request URL, spreadsheet ID or response body.
@@ -195,8 +193,21 @@ class Sheet:
         self.append_verified(HISTORY,"A:I",[stamp(),"핵심 기업 채용 수집",company,status,reason,"미확인",found,details,f"Python 신규 저장·검증 {saved}건"])
     def save(self,row):
         rows=self.read(DB,"A:S")
-        if any(same(r,row) for r in rows[1:]): return False
+        kind=job_identity.verdict(rows[1:],row)
+        if kind=="review": self.note_review(row)
+        if kind: return False
         self.append_verified(DB,"A:S",row); return True
+    def note_review(self,row,reason="같은 기업·직무의 재게시 또는 다른 팀 공고"):
+        """Keep a doubtful posting visible in the private history tab, once per URL."""
+        url=row[4] if str(row[4]).startswith("http") else next(reversed(job_identity.urls(row[18])),"")
+        past=self.read(HISTORY,"A:I")
+        if any(len(r)>8 and r[1]==REVIEW_TASK and r[2]==row[1] and (str(r[8]).endswith("| "+url) if url else r[8]==f"{row[3]} | ") for r in past): return False
+        self.append_verified(HISTORY,"A:I",[stamp(),REVIEW_TASK,row[1],"검토 필요",reason,"미확인",1,1,f"{row[3]} | {url}"])
+        return True
+    def hold(self,row,reason):
+        """Doubtful eligibility: note it for review unless the DB already has this posting."""
+        if job_identity.verdict(self.read(DB,"A:S")[1:],row)=="duplicate": return False
+        return self.note_review(row,reason)
 
 def browser_links(src,max_pages):
     # Browser rendering handles ordinary JS; it does not evade access controls.
@@ -234,7 +245,14 @@ def collect(src, args, sheet):
             continue
         try:
             page=fetch(url); details+=1; row=classify(src,url,title,page)
-            if row:
+            job=next(structured(page.jsonld),{}) if row else {}
+            limit,why=eligibility.graduation_check(title,job.get("description") or "\n".join(page.body)) if row else ("","")
+            if limit:
+                review.append({"url":url,"label":title,"reason":why})
+                if sheet and limit=="검토":
+                    try: sheet.hold(row,why)
+                    except Exception as exc: raise RuntimeError("DB 저장 오류/결과 불확실: "+db_error(exc)) from None
+            elif row:
                 found+=1; candidates.append(row)
                 if sheet:
                     try:

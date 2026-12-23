@@ -95,3 +95,15 @@ Never paste a key in a public PR or workflow log.
   review and never saved here; saving stays with the platform collector. The API also
   confirms a stored Saramin posting when its page is unreachable.
   Not yet exercised with a real key.
+
+## Matching and eligibility
+
+- `job_identity.py` is the only duplicate rule, shared with the other collectors.
+  Reposts (another number, or an ended posting with the same title) are not saved to
+  the job DB; in write mode they are noted once per URL in the private history tab
+  as `공고 검토 대기`.
+- An official listing updates a row only by its stored number or URL. Matching by
+  title is allowed only when the row never recorded an official number.
+- `eligibility.py` rejects required master's/doctoral degrees, required experience and
+  graduation windows that exclude February 2027. Unclear wording goes to review.
+- A closing notice counts as evidence even when the posting no longer shows a date.

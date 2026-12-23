@@ -6,6 +6,8 @@ from urllib.parse import urlsplit, urljoin, parse_qs, urlencode
 from urllib.request import Request, urlopen
 from urllib.error import HTTPError
 from collector import HTML, Sheet, HEAD, DB, COVER, HISTORY, TECH, JUNIOR, FRONT, norm, structured, now, stamp, deadline_serial, db_error as core_db_error, browser_links
+import eligibility
+import job_identity
 from platform_sources import sources, TECH_WORDS
 from platform_api import discover_api
 from platform_report import ReportError, load_key, write_recovery, read_recovery
@@ -263,6 +265,7 @@ def classify_detail(src,url,label,page):
         qual=qual or pick_text(body,r"(?:자격요건|지원자격)\s+",r"우대사항|접수기간|기업정보",650)
         kind=kind or pick_text(body,r"(?:고용형태|근무형태)\s+",r"경력|급여|지원자격|근무시간",70)
         if not date:date=date_from(pick_text(body,r"마감일\s+",r"접수방법|근무지역|기업정보",70))
+    if key=="jasoseol":date=job_identity.jasoseol_deadline(body) or job_identity.jasoseol_clock(date)
     evidence=norm(" ".join([title,jd,qual,kind]))
     if CLOSED.search(evidence) or CLOSED.search(body[max(0,body.find(title)):max(0,body.find(title))+350]):return None,"마감 표시"
     if not (TECH.search(title) or TECH_EXTRA.search(title) or (key=="kead" and (TECH.search(jd) or TECH_EXTRA.search(jd)))):return None,"기술 직무 근거 부족"
@@ -270,6 +273,8 @@ def classify_detail(src,url,label,page):
     if NO_TECH.search(title) and not (STRONG.search(title+" "+jd) or TECH_EXTRA.search(title)):return None,"비기술 업무"
     if DEGREE.search(title) or DEGREE.search(qual):return None,"석박사 필수 또는 자격 재검토"
     if experience_conflict(title+" "+qual):return None,"경력 필수 또는 상충"
+    limit,doubt=eligibility.graduation_check(title,job.get("description"),jd,qual)
+    if limit=="제외":return None,doubt
     if not JUNIOR_EVIDENCE.search(evidence) and not ("관계없음" in qual or "경력 관계없음" in body[:3200]):
         return None,"신입 허용 근거 부족"
     disabled="미확인"
@@ -287,7 +292,7 @@ def classify_detail(src,url,label,page):
     if not number: number=hashlib.sha256(url.encode()).hexdigest()[:16]
     fit="상" if STRONG.search(title+" "+jd) else "중"
     # Platform posting dates are not employer official dates.
-    return [key+"-"+number,company,number,title,url if src["official"] else "미확인",now().date().isoformat(),posted if src["official"] else "","",deadline,"미확인",kind or "미확인",qual[:650] or "신입 허용 근거 확인; 세부 자격 미확인",loc or "미확인",jd[:850] or title,fit,"미확인",disabled,"외부/공식 상세 확인; 잠정 적합도; 실제 접수 미확인; "+note,"Python "+src["name"]+"; "+url+(" ; 플랫폼 게시일 "+posted if posted and not src["official"] else "")],""
+    return [key+"-"+number,company,number,title,url if src["official"] else "미확인",now().date().isoformat(),posted if src["official"] else "","",deadline,"미확인",kind or "미확인",qual[:650] or "신입 허용 근거 확인; 세부 자격 미확인",loc or "미확인",jd[:850] or title,fit,"미확인",disabled,"외부/공식 상세 확인; 잠정 적합도; 실제 접수 미확인; "+note,"Python "+src["name"]+"; "+url+(" ; 플랫폼 게시일 "+posted if posted and not src["official"] else "")],doubt
 
 @lru_cache(maxsize=1)
 def identity_sources():return sources()
@@ -305,22 +310,14 @@ def identities(r):
                 n=source_number(k,u)
                 if n:out.add((k,n))
     return out
-def company_key(s):return re.sub(r"\s|주식회사|\(주\)|㈜","",s or "").casefold()
 def title_key(s):return re.sub(r"\W","",s or "").casefold()
 def match_kind(old,new):
     """'duplicate' = certain; 'similar' = human review, never silently dropped or appended."""
+    kind=job_identity.classify(old,new,extra=identities,today=now().date())
+    if kind:return "similar" if kind=="review" else kind
     def v(r,i):return str(r[i] or "") if i<len(r) else ""
-    if v(old,0)==v(new,0):return "duplicate"
-    mine,theirs=identities(new),identities(old)
-    if mine&theirs:return "duplicate"
-    if company_key(v(old,1))!=company_key(v(new,1)):return ""
+    if not job_identity.same_employer(v(old,1),v(new,1)):return ""
     a,b=title_key(v(old,3)),title_key(v(new,3))
-    if a==b:
-        end=old[8] if len(old)>8 else None
-        expired=isinstance(end,(int,float)) and end<deadline_serial(now().date().isoformat())[0]
-        # Same title but another posting number on one platform, or an ended posting: repost or other team.
-        renumbered={k for k,_ in mine}&{k for k,_ in theirs}
-        return "similar" if expired or renumbered else "duplicate"
     if min(len(a),len(b))>=6 and (a in b or b in a):return "similar"
     return ""
 def duplicate(old,new):return match_kind(old,new)=="duplicate"
@@ -330,7 +327,9 @@ class PlatformSheet(Sheet):
         if existing[0]!=HEAD:raise RuntimeError("DB header mismatch")
         kinds={match_kind(r,row) for r in existing[1:]}
         if "duplicate" in kinds:return "duplicate"
-        if "similar" in kinds:return "similar"
+        if "similar" in kinds:
+            self.note_review(row,"기존 공고와 유사: 재게시·다른 팀·중복 여부 확인")
+            return "similar"
         try:self.append_verified(DB,"A:S",row)
         except Exception:
             # A lost response can leave a committed row. Never blindly retry append.
@@ -484,6 +483,10 @@ def run_source(src,args,sheet,result,checkpoint,recovery,seen=None):
                 raise RuntimeError("unexpected redirect")
             result["details"]+=1
             row,why=classify_detail(actual,url,label,page)
+            if row and why:
+                # Saved rows must be eligible; a doubtful one waits in the private history tab.
+                if sheet:sheet.hold(row,why)
+                row=None
             if not row:
                 result["review"].append({"url":url,"reason":why});result["seen"][url]=stamp()
                 checkpoint();return None,True
