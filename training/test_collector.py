@@ -73,7 +73,7 @@ class CollectorTests(unittest.TestCase):
         from training.collector import SOURCES
         src=json.loads(SOURCES.read_text())
         self.assertEqual(len({s["id"] for s in src}),len(src))
-        self.assertEqual({s["kind"] for s in src},{"bootcamp","semiconductor","experience"})
+        self.assertEqual({s["kind"] for s in src},{"bootcamp","semiconductor","experience","career"})
     def test_www_redirect_is_same_site(self):
         _,links=extract('<a href="https://www.example.com/course/1">교육과정 모집</a>',"https://example.com/")
         self.assertEqual(links,["https://www.example.com/course/1"])

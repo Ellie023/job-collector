@@ -25,7 +25,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: python -m unittest training.test_collector training.test_periods -v
+      - run: python -m unittest training.test_collector training.test_periods training.test_adapters -v
   collect:
     needs: test
     runs-on: ubuntu-latest
@@ -33,14 +33,16 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        group: [bootcamp, semiconductor, experience]
+        group: [bootcamp, semiconductor, experience, career]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: pip install 'playwright>=1.50,<2'
-      - run: playwright install --with-deps chromium
+      - if: matrix.group != 'career'
+        run: |
+          pip install 'playwright>=1.50,<2'
+          playwright install --with-deps chromium
       - name: Collect public evidence
         env:
           GROUP: ${{ matrix.group }}
