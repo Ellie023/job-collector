@@ -19,3 +19,10 @@ python platform_collector.py --source 원티드 --detail-url https://www.wanted.
 python platform_collector.py --source 원티드 --detail-url https://www.wanted.co.kr/wd/403302 --write --report pilot-write.json
 ```
 GitHub Actions: Platform and public IT job collection. 예약은 06:30 KST, 처음에는 별도 변수 `PLATFORM_ENABLE_WRITES`를 설정하지 않는다(예약 dry-run). 수동 write는 사용자가 선택한 경우만. 검증 완료 전 기존 예약 작업과 core workflow를 중지/변경하지 않는다. 별도 파일럿 workflow는 개발 브랜치에서만 실제 공고 1건 저장·재조회·중복 테스트를 시도한다. 운영 브랜치에 병합하기 전에 파일럿 workflow 제거.
+
+## 2026-12-23 파일럿 결과 (운영 전환 불가)
+- 기존 6개 + 새 단위 테스트 11개 통과 (로컬 및 첫 Actions).
+- 로컬에서 11개 출처의 제한된 첫 목록 요청을 시험. 원티드는 링크 20개 확보 및 실제 신규 직무 1개 상세 추출. 사람인 일반/장애인 검색은 각각 링크 40개 확보, 표본 상세 기업/직무 식별 실패. 장애인고용공단은 링크 10개 확보, 표본 상세는 기술 직무 근거 부족. 잡코리아 일반/장애인, 자소설닷컴, 잡알리오, 인크루트 장애인 목록 HTTP 오류; 고용24 및 기업 공식 장애인 목록 링크 미확보. 전체 검색 미검증.
+- 원티드 403642 (위브솔루션즈): 로컬 Python 목록→상세 추출 후 독립 Sheets 커넥터로 실제 추가, 19개 필드 재조회 및 기존 66개 행의 값/수식 비교 통과. 이 결과는 Python 서비스 계정 쓰기 검증과 구분한다.
+- 첫 Actions 파일럿 [실행](https://github.com/Ellie023/job-collector/actions/runs/51183263086)은 원티드 상세 HTTP 오류로 쓰기 단계 미실행. 별도 저장 검증 [두 번째 실행](https://github.com/Ellie023/job-collector/actions/runs/51227345778)을 요청했으며 완료 여부를 해당 실행 기록에서 확인해야 한다. 이 실행은 로컬에서 확인한 공개 상세를 입력으로 사용하고 러너 직접 HTTP 접근 결과를 독립 기록한다.
+- 기존 자동화는 중지하지 않으며 이 브랜치는 검증을 위한 초안이다.
