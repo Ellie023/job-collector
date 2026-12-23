@@ -20,6 +20,7 @@ class DeepTests(unittest.TestCase):
         self.assertEqual((row[7],row[9],row[14],row[15]),("","미확인","상","미확인"))
         self.assertIsNone(d.row_for(*args,"Build server systems",location="US")[0])
         self.assertIsNone(d.row_for(*args,"Basic Qualifications\n2+ years of hands-on software development experience",location="Korea")[0])
+        self.assertIsNone(d.row_for(*args,"2–5 years working experience",location="Korea")[0])
         self.assertIsNone(d.row_for(*args,"Basic Qualifications\nMS or Ph.D. degree in Computer Science",location="Korea")[0])
         self.assertIsNotNone(d.row_for(*args,"Basic Qualifications\nBS degree\nPreferred Qualifications\n3+ years of experience",location="Korea")[0])
         self.assertIsNone(d.row_for(m,args[1],"Frontend Engineer Intern","Build UI",location="Korea")[0])
@@ -61,6 +62,11 @@ class DeepTests(unittest.TestCase):
         with patch.object(d,"source_listing",return_value=([],False,[],True)):
             r=d.collect_source(src("슈퍼루키"),SimpleNamespace(max_details=100))
             self.assertEqual((r["status"],r["found"]),("부분 확인","미확인"))
+    def test_api_details_not_truncated(self):
+        item=("https://job-boards.greenhouse.io/moloco/jobs/1","Software Engineer Intern",dict(text="server development",location="Seoul",company="몰로코"))
+        with patch.object(d,"source_listing",return_value=([item,item],True,[],True)):
+            r=d.collect_source(src("몰로코"),SimpleNamespace(max_details=1))
+        self.assertEqual((r["status"],r["details"]),("검색 성공",2))
     def test_immediate_save_uncertain_write(self):
         sheet=Mock();sheet.read.return_value=[d.HEAD];sheet.save.return_value=True
         a=SimpleNamespace(max_details=10)

@@ -70,6 +70,10 @@ def mandatory_segments(text):
 def evidence(text, loc):
     return "; ".join(x for x in (loc, "졸업·신입 조건 원문 확인 필요" if not JUNIOR.search(text) else "신입/인턴 관련 문구 확인; 졸업 조건 별도 확인") if x)
 
+def source_error(exc):
+    code=getattr(exc,"code",None)
+    return f"HTTP {code}" if isinstance(code,int) else type(exc).__name__
+
 def read_http(url, accept="text/html", timeout=10):
     req=urllib.request.Request(url,headers={"User-Agent":"Mozilla/5.0 CareerMonitor/1.0","Accept":accept})
     with urllib.request.urlopen(req,timeout=timeout) as r:
@@ -260,11 +264,11 @@ def source_listing(src,args):
         try:
             items,complete=greenhouse_jobs(src)
             return items,complete,[],True
-        except Exception as exc: errors.append("Greenhouse "+type(exc).__name__)
+        except Exception as exc: errors.append("Greenhouse "+source_error(exc))
     raw=[]; loaded=False
     try:
         h=get_page(src["url"]); raw.extend(h.links); loaded=True
-    except Exception as exc: errors.append("HTTP "+type(exc).__name__)
+    except Exception as exc: errors.append(source_error(exc))
     # Render JS when requested; when HTTP already has job links still take bounded
     # pages, and never claim complete based on a generic Next button.
     if args.browser:
@@ -305,7 +309,8 @@ def collect_source(src,args,sheet=None):
     # New lists first. Prior confirmed rows are not opened again when the list
     # itself identifies the same public URL with the same title.
     existing=sheet.read(DB,"A:S")[1:] if sheet else []
-    for url,label,info in items[:args.max_details]:
+    scan=items if complete else sorted(items,key=lambda x: (not (TECH.search(x[1]) and JUNIOR.search(x[1])),not TECH.search(x[1])))[:args.max_details]
+    for url,label,info in scan:
         if not TECH.search(label) and not JUNIOR.search(label) and info is None:
             continue
         if info is None and any(len(r)>4 and r[4] and canonical(str(r[4]))==canonical(url) and key(r[3])==key(label) for r in existing):
@@ -326,7 +331,7 @@ def collect_source(src,args,sheet=None):
                 except Exception as exc:
                     store_error=True; errors.append("DB 쓰기/재조회 불확실 "+db_error(exc)); break
         except Exception as exc:
-            errors.append("상세 "+type(exc).__name__)
+            errors.append("상세 "+source_error(exc))
             review.append({"url":url,"title":label,"reason":"상세 미확인"})
             # Preserve clearly technical/junior list evidence as a provisional
             # candidate even if detail access failed, without inventing employer/location.
@@ -342,7 +347,7 @@ def collect_source(src,args,sheet=None):
                             else: duplicates+=1
                         except Exception as db_exc:
                             store_error=True; errors.append("DB 쓰기/재조회 불확실 "+db_error(db_exc)); break
-    total_scanned=len(items)<=args.max_details
+    total_scanned=len(scan)==len(items)
     status="접근 실패" if not loaded else "검색 성공" if complete and total_scanned and not errors and not store_error else "부분 확인"
     # HTML generic pagination / zero links does NOT prove empty inventory.
     count=found if items or (complete and loaded) else "미확인"
@@ -390,7 +395,7 @@ def main():
             if missing: raise RuntimeError("configured coverage group missing")
             print("DB header / deep coverage scope / history header verified",flush=True)
     except Exception as exc:
-        print("초기화 실패: "+db_error(exc),file=sys.stderr); return 2
+        print("초기화 실패: "+db_error(exc),file=sys.stderr); return 3
     sheet=db if args.write else None
     reports=[]; grouped=defaultdict(list)
     expected={s["group"]:sum(t["group"]==s["group"] for t in sources) for s in selected}
@@ -408,5 +413,5 @@ def main():
         print(s["company"],result["status"],"found",result["found"],"saved",result["saved"],"detail",result["details"],flush=True)
     if not selected:
         Path(args.report).write_text("[]",encoding="utf-8")
-    return 2 if any(r["status"]!="검색 성공" or r.get("store_error") for r in reports) else 0
+    return 3 if any(r.get("store_error") for r in reports) else 2 if any(r["status"]!="검색 성공" for r in reports) else 0
 if __name__=="__main__": sys.exit(main())

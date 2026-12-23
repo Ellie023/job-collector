@@ -1,0 +1,491 @@
+[
+  {
+    "day": 1,
+    "company": "IBM",
+    "group": "IBM",
+    "loaded": false,
+    "links": 0,
+    "api_complete": false,
+    "errors": [
+      "HTTP HTTPError"
+    ]
+  },
+  {
+    "day": 1,
+    "company": "오라클 한국",
+    "group": "오라클 한국",
+    "loaded": false,
+    "links": 0,
+    "api_complete": false,
+    "errors": [
+      "HTTP HTTPError"
+    ]
+  },
+  {
+    "day": 1,
+    "company": "구글코리아",
+    "group": "구글코리아",
+    "loaded": true,
+    "links": 0,
+    "api_complete": false,
+    "errors": []
+  },
+  {
+    "day": 1,
+    "company": "마이크로소프트 한국",
+    "group": "마이크로소프트 한국",
+    "loaded": true,
+    "links": 0,
+    "api_complete": false,
+    "errors": []
+  },
+  {
+    "day": 1,
+    "company": "SAP 한국",
+    "group": "SAP 한국",
+    "loaded": true,
+    "links": 12,
+    "api_complete": false,
+    "errors": []
+  },
+  {
+    "day": 1,
+    "company": "애플코리아",
+    "group": "애플코리아",
+    "loaded": true,
+    "links": 20,
+    "api_complete": false,
+    "errors": []
+  },
+  {
+    "day": 1,
+    "company": "우버코리아",
+    "group": "우버코리아",
+    "loaded": true,
+    "links": 0,
+    "api_complete": false,
+    "errors": []
+  },
+  {
+    "day": 1,
+    "company": "NVIDIA",
+    "group": "NVIDIA",
+    "loaded": true,
+    "links": 0,
+    "api_complete": false,
+    "errors": []
+  },
+  {
+    "day": 1,
+    "company": "Red Hat",
+    "group": "Red Hat",
+    "loaded": true,
+    "links": 0,
+    "api_complete": false,
+    "errors": []
+  },
+  {
+    "day": 1,
+    "company": "Intel",
+    "group": "Intel",
+    "loaded": true,
+    "links": 0,
+    "api_complete": false,
+    "errors": []
+  },
+  {
+    "day": 1,
+    "company": "Qualcomm",
+    "group": "Qualcomm",
+    "loaded": true,
+    "links": 0,
+    "api_complete": false,
+    "errors": []
+  },
+  {
+    "day": 1,
+    "company": "Salesforce",
+    "group": "Salesforce",
+    "loaded": true,
+    "links": 0,
+    "api_complete": false,
+    "errors": []
+  },
+  {
+    "day": 1,
+    "company": "Snowflake",
+    "group": "Snowflake",
+    "loaded": true,
+    "links": 0,
+    "api_complete": false,
+    "errors": []
+  },
+  {
+    "day": 1,
+    "company": "Arm",
+    "group": "Arm",
+    "loaded": true,
+    "links": 15,
+    "api_complete": false,
+    "errors": []
+  },
+  {
+    "day": 1,
+    "company": "Datadog",
+    "group": "Datadog",
+    "loaded": true,
+    "links": 0,
+    "api_complete": false,
+    "errors": []
+  },
+  {
+    "day": 1,
+    "company": "AWS 한국",
+    "group": "AWS 한국",
+    "loaded": true,
+    "links": 0,
+    "api_complete": false,
+    "errors": []
+  },
+  {
+    "day": 1,
+    "company": "AMD",
+    "group": "AMD",
+    "loaded": false,
+    "links": 0,
+    "api_complete": false,
+    "errors": [
+      "HTTP HTTPError"
+    ]
+  },
+  {
+    "day": 1,
+    "company": "MongoDB",
+    "group": "MongoDB",
+    "loaded": true,
+    "links": 0,
+    "api_complete": false,
+    "errors": []
+  },
+  {
+    "day": 1,
+    "company": "Elastic",
+    "group": "Elastic",
+    "loaded": true,
+    "links": 0,
+    "api_complete": false,
+    "errors": []
+  },
+  {
+    "day": 1,
+    "company": "HashiCorp",
+    "group": "HashiCorp",
+    "loaded": false,
+    "links": 0,
+    "api_complete": false,
+    "errors": [
+      "HTTP HTTPError"
+    ]
+  },
+  {
+    "day": 1,
+    "company": "Atlassian",
+    "group": "Atlassian",
+    "loaded": true,
+    "links": 201,
+    "api_complete": false,
+    "errors": []
+  },
+  {
+    "day": 1,
+    "company": "Cisco",
+    "group": "Cisco",
+    "loaded": false,
+    "links": 0,
+    "api_complete": false,
+    "errors": [
+      "HTTP HTTPError"
+    ]
+  },
+  {
+    "day": 1,
+    "company": "GitLab",
+    "group": "GitLab",
+    "loaded": true,
+    "links": 231,
+    "api_complete": true,
+    "errors": []
+  },
+  {
+    "day": 2,
+    "company": "CJ올리브네트웍스",
+    "group": "국내 대기업 IT 계열사",
+    "loaded": true,
+    "links": 0,
+    "api_complete": false,
+    "errors": []
+  },
+  {
+    "day": 2,
+    "company": "한화시스템 ICT",
+    "group": "국내 대기업 IT 계열사",
+    "loaded": false,
+    "links": 0,
+    "api_complete": false,
+    "errors": [
+      "HTTP HTTPError"
+    ]
+  },
+  {
+    "day": 1,
+    "company": "ServiceNow",
+    "group": "기타 글로벌 기술기업",
+    "loaded": true,
+    "links": 20,
+    "api_complete": false,
+    "errors": []
+  },
+  {
+    "day": 2,
+    "company": "넥슨",
+    "group": "게임 기업",
+    "loaded": false,
+    "links": 0,
+    "api_complete": false,
+    "errors": [
+      "HTTP URLError"
+    ]
+  },
+  {
+    "day": 1,
+    "company": "Cloudflare",
+    "group": "Cloudflare",
+    "loaded": true,
+    "links": 0,
+    "api_complete": false,
+    "errors": [
+      "Greenhouse RuntimeError"
+    ]
+  },
+  {
+    "day": 2,
+    "company": "크래프톤",
+    "group": "게임 기업",
+    "loaded": false,
+    "links": 0,
+    "api_complete": false,
+    "errors": [
+      "HTTP HTTPError"
+    ]
+  },
+  {
+    "day": 2,
+    "company": "엔씨소프트",
+    "group": "게임 기업",
+    "loaded": true,
+    "links": 0,
+    "api_complete": false,
+    "errors": []
+  },
+  {
+    "day": 2,
+    "company": "스마일게이트",
+    "group": "게임 기업",
+    "loaded": true,
+    "links": 0,
+    "api_complete": false,
+    "errors": []
+  },
+  {
+    "day": 3,
+    "company": "몰로코",
+    "group": "몰로코",
+    "loaded": true,
+    "links": 45,
+    "api_complete": true,
+    "errors": []
+  },
+  {
+    "day": 2,
+    "company": "현대오토에버",
+    "group": "국내 대기업 IT 계열사",
+    "loaded": true,
+    "links": 0,
+    "api_complete": false,
+    "errors": []
+  },
+  {
+    "day": 2,
+    "company": "네이버웹툰",
+    "group": "플랫폼 기업",
+    "loaded": true,
+    "links": 10,
+    "api_complete": false,
+    "errors": []
+  },
+  {
+    "day": 3,
+    "company": "야놀자",
+    "group": "야놀자",
+    "loaded": true,
+    "links": 3,
+    "api_complete": false,
+    "errors": []
+  },
+  {
+    "day": 3,
+    "company": "두나무",
+    "group": "두나무",
+    "loaded": false,
+    "links": 0,
+    "api_complete": false,
+    "errors": [
+      "HTTP HTTPError"
+    ]
+  },
+  {
+    "day": 2,
+    "company": "카카오모빌리티",
+    "group": "플랫폼 기업",
+    "loaded": true,
+    "links": 0,
+    "api_complete": false,
+    "errors": []
+  },
+  {
+    "day": 3,
+    "company": "직방",
+    "group": "직방",
+    "loaded": true,
+    "links": 0,
+    "api_complete": false,
+    "errors": []
+  },
+  {
+    "day": 3,
+    "company": "카카오뱅크",
+    "group": "기타 핀테크·커머스·모빌리티",
+    "loaded": true,
+    "links": 0,
+    "api_complete": false,
+    "errors": []
+  },
+  {
+    "day": 3,
+    "company": "센드버드",
+    "group": "센드버드",
+    "loaded": true,
+    "links": 0,
+    "api_complete": false,
+    "errors": []
+  },
+  {
+    "day": 4,
+    "company": "한국전력공사",
+    "group": "주요 공기업 공식 페이지",
+    "loaded": false,
+    "links": 0,
+    "api_complete": false,
+    "errors": [
+      "HTTP HTTPError"
+    ]
+  },
+  {
+    "day": 4,
+    "company": "잡알리오",
+    "group": "잡알리오 (심층)",
+    "loaded": false,
+    "links": 0,
+    "api_complete": false,
+    "errors": [
+      "HTTP HTTPError"
+    ]
+  },
+  {
+    "day": 4,
+    "company": "한국수자원공사",
+    "group": "주요 공기업 공식 페이지",
+    "loaded": true,
+    "links": 10,
+    "api_complete": false,
+    "errors": []
+  },
+  {
+    "day": 4,
+    "company": "클린아이 잡플러스",
+    "group": "지방공공기관",
+    "loaded": false,
+    "links": 0,
+    "api_complete": false,
+    "errors": [
+      "HTTP HTTPError"
+    ]
+  },
+  {
+    "day": 4,
+    "company": "나라일터",
+    "group": "나라일터",
+    "loaded": false,
+    "links": 0,
+    "api_complete": false,
+    "errors": [
+      "HTTP HTTPError"
+    ]
+  },
+  {
+    "day": 5,
+    "company": "로켓펀치",
+    "group": "중소기업·스타트업",
+    "loaded": false,
+    "links": 0,
+    "api_complete": false,
+    "errors": [
+      "HTTP HTTPError"
+    ]
+  },
+  {
+    "day": 5,
+    "company": "슈퍼루키",
+    "group": "슈퍼루키 (심층)",
+    "loaded": true,
+    "links": 0,
+    "api_complete": false,
+    "errors": []
+  },
+  {
+    "day": 5,
+    "company": "링커리어",
+    "group": "링커리어 (심층)",
+    "loaded": true,
+    "links": 24,
+    "api_complete": false,
+    "errors": []
+  },
+  {
+    "day": 3,
+    "company": "카카오페이",
+    "group": "기타 핀테크·커머스·모빌리티",
+    "loaded": true,
+    "links": 41,
+    "api_complete": false,
+    "errors": []
+  },
+  {
+    "day": 5,
+    "company": "캐치",
+    "group": "캐치 (심층)",
+    "loaded": true,
+    "links": 2,
+    "api_complete": false,
+    "errors": []
+  },
+  {
+    "day": 5,
+    "company": "점핏",
+    "group": "점핏 (심층)",
+    "loaded": true,
+    "links": 0,
+    "api_complete": false,
+    "errors": []
+  }
+]
