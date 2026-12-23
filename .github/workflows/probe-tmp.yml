@@ -1,0 +1,11 @@
+name: probe-tmp
+on: {push: {branches: [probe/portal-cj]}}
+permissions: {contents: read}
+jobs:
+  p:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: pip install -q 'playwright>=1.50,<2' && playwright install --with-deps chromium >/dev/null 2>&1
+      - run: python training/probe_tmp.py
