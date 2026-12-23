@@ -520,6 +520,13 @@ def select_sources(sources,day,source=None,sheet=None):
     return [s for s in sources if s["group"] in prior and s["group"]+" / "+s["company"] not in complete
             and (len(prior[s["group"]][1])<4 or prior[s["group"]][1][3]!="검색 성공" or str(prior[s["group"]][1][2])[:10]<week.isoformat())]
 
+def public_result(result):
+    """Counts and status only: this repository's Actions logs and artifacts are public."""
+    out={k:v for k,v in result.items() if k not in ("candidates","review")}
+    reasons={}
+    for x in result.get("review",[]): reasons[x["reason"]]=reasons.get(x["reason"],0)+1
+    return {**out,"candidate_count":len(result.get("candidates",[])),"review_reasons":reasons}
+
 def audit(sources,args):
     """Read-only listing check. Prints to the log what is needed to repair a source."""
     out=[]
@@ -529,7 +536,7 @@ def audit(sources,args):
         except Exception as exc: items,complete,errors,loaded=[],False,[source_error(exc)],False
         state="접근 실패" if not loaded else "전체 확인" if complete else "링크 확보" if items else "링크 미확보"
         r={"day":s["day"],"company":s["company"],"state":state,"links":len(items),"complete":complete,"errors":errors,
-           "sample":[[u,norm(l)[:80]] for u,l,_ in items[:2]],**args.trace}
+           **args.trace}
         if items: r.pop("json",None); r.pop("scripted",None); r.pop("calls",None)
         elif r.get("scripted"):
             # Keep rows that carry an id; drop the menu.
@@ -551,7 +558,9 @@ def main():
     ap.add_argument("--report",default="deep-report.json")
     ap.add_argument("--source-seconds",type=int,default=240,help="detail time limit per source")
     ap.add_argument("--audit",action="store_true",help="listing check only: no details, no DB")
+    ap.add_argument("--show-candidates",action="store_true",help="print and report job details; local use only")
     args=ap.parse_args()
+    if args.show_candidates and os.getenv("GITHUB_ACTIONS"): ap.error("--show-candidates is not allowed in public Actions")
     sources=json.loads((ROOT/"deep_sources.json").read_text())
     if args.max_pages<1 or args.max_details<1: ap.error("positive scan limit required")
     if args.audit:
@@ -579,11 +588,11 @@ def main():
         except Exception as exc:
             result={"company":s["company"],"group":s["group"],"day":s["day"],"status":"실행 오류","found":"미확인","details":"미확인","saved":"미확인","duplicates":0,"reason":db_error(exc),"store_error":True}
         reports.append(result)
-        Path(args.report).write_text(json.dumps(reports,ensure_ascii=False,indent=2),encoding="utf-8")
+        Path(args.report).write_text(json.dumps(reports if args.show_candidates else [public_result(x) for x in reports],ensure_ascii=False,indent=2),encoding="utf-8")
         print(s["company"],result["status"],"found",result["found"],"saved",result["saved"],"detail",result["details"],"|",result["reason"][:300],flush=True)
-        for c in result.get("candidates",[]): print("CAND "+json.dumps([c[1],c[3],c[8],c[10],c[12],c[14],c[18].rsplit(" | ",1)[-1],re.findall(r"[^.\n]{0,25}(?:\d+\s*년|\d+\+?\s*years)[^.\n]{0,25}",c[13])[:2]],ensure_ascii=False),flush=True)
-        if not sheet:
-            for c in result.get("review",[])[:12]: print("SKIP "+json.dumps([result["company"],norm(c["title"])[:70],c["reason"]],ensure_ascii=False),flush=True)
+        if args.show_candidates:
+            for c in result.get("candidates",[]): print("CAND "+json.dumps([c[1],c[3],c[8],c[10],c[12],c[14],c[18].rsplit(" | ",1)[-1]],ensure_ascii=False),flush=True)
+            for c in result.get("review",[]): print("SKIP "+json.dumps([result["company"],norm(c["title"])[:70],c["reason"]],ensure_ascii=False),flush=True)
     if not selected:
         Path(args.report).write_text("[]",encoding="utf-8")
     return 3 if any(r.get("store_error") for r in reports) else 2 if any(r["status"]!="검색 성공" for r in reports) else 0

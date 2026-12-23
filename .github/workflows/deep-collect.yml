@@ -1,7 +1,7 @@
 name: Weekday deep job collection
 on:
   push:
-    branches: ['feature/weekday-deep', 'fix/weekday-source-coverage']
+    branches: ['feature/weekday-deep']
     paths: ['deep_collector.py', 'deep_adapters.py', 'db_smoke.py', 'deep_sources.json', 'tests/test_deep_collector.py', 'tests/test_deep_adapters.py', '.github/workflows/deep-collect.yml']
   workflow_dispatch:
     inputs:

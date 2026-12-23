@@ -191,6 +191,34 @@ class ListingTests(unittest.TestCase):
         self.assertEqual((len(items), complete, loaded), (1, False, True)); self.assertTrue(errors)
 
 
+class PublicOutputTests(unittest.TestCase):
+    def run_main(self, *extra, env=None):
+        import contextlib, io, tempfile
+        item = ("https://job-boards.greenhouse.io/moloco/jobs/77", "Zebra Software Engineer Intern", dict(text="server development", location="Seoul", company="몰로코"))
+        skipped = ("https://job-boards.greenhouse.io/moloco/jobs/78", "Giraffe Account Manager", dict(text="sales", location="Seoul", company="몰로코"))
+        out = io.StringIO()
+        with tempfile.TemporaryDirectory() as t:
+            path = os.path.join(t, "r.json")
+            with patch.dict(os.environ, env or {}), patch("sys.argv", ["x", "--source", "몰로코", "--report", path, *extra]), \
+                 patch.object(d, "source_listing", return_value=([item, skipped], True, [], True)), contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+                try: code = d.main()
+                except SystemExit as exc: code = exc.code
+            report = open(path, encoding="utf-8").read() if os.path.exists(path) else ""
+        return code, out.getvalue(), report
+
+    def test_default_output_has_counts_only(self):
+        code, out, report = self.run_main()
+        self.assertEqual(code, 0); self.assertIn("found 1", out); self.assertEqual(json.loads(report)[0]["candidate_count"], 1)
+        for secret in ("Zebra", "Giraffe", "/jobs/7"): self.assertNotIn(secret, out + report)
+
+    def test_details_are_local_only(self):
+        with patch.dict(os.environ): 
+            os.environ.pop("GITHUB_ACTIONS", None); code, out, report = self.run_main("--show-candidates")
+        self.assertIn("Zebra", out); self.assertIn("Zebra", report)
+        code, out, report = self.run_main("--show-candidates", env={"GITHUB_ACTIONS": "true"})
+        self.assertEqual((code, report), (2, "")); self.assertNotIn("Zebra", out)
+
+
 class SmokeTests(unittest.TestCase):
     def test_storage_smoke_saves_once_and_caps(self):
         import db_smoke
