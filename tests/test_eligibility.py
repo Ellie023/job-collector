@@ -5,6 +5,7 @@ from unittest.mock import Mock, patch
 import collector as c
 import deep_collector as d
 import platform_collector as pc
+import eligibility as e
 from eligibility import check
 from test_platform_collector import posting, source, URL
 
@@ -26,6 +27,33 @@ class Eligibility(unittest.TestCase):
     def test_unclear(self):
         for t in ("2026년 8월 졸업자", "2027년 8월 졸업예정자", "신입 정규직 경력 3년 필수", "2027년 졸업생은 제외"):
             with self.subTest(t): self.assertEqual(check("백엔드 개발자", t)[0], "검토")
+
+    def test_english_experience(self):
+        for t in ("5+ years of experience required", "Minimum 3 years of professional experience", "At least 2 years of backend experience", "- 2-4 years of experience in Java"):
+            with self.subTest(t):
+                self.assertEqual(check("Backend Engineer", t)[0], "제외")
+                self.assertEqual(check("Backend Engineer Intern", t)[0], "검토")
+        for t in ("0-2 years of experience", "0 - 2 years of experience required", "Up to 2 years of experience is required", "New grad or 3+ years of experience", "Our team has 10 years of experience in search",
+                  "Preferred qualifications\n3+ years of experience", "3+ years of experience preferred", "Experience with Java 17+ required", "Must relocate within 2 years"):
+            with self.subTest(t): self.assertEqual(check("Backend Engineer", t), ("", ""))
+
+class Region(unittest.TestCase):
+    def test_policy(self):
+        for args, kind in ((("서울 강남구", "A사"), ""), (("", "A사"), ""), (("부산 해운대구; 경기 성남시", "A사"), ""), (("화성시", "A사", "small"), ""), (("경기 광주시", "A사"), ""),
+                           (("대전 유성구", "A사", "large"), ""), (("대전 유성구", "A사", "small"), "제외"), (("대전 유성구", "A사"), "검토"), (("전국", "A사"), "검토"),
+                           (("울산", "현대오토에버"), ""), (("제주", "카카오"), ""), (("제주", "Kakao Corp."), "검토")):
+            with self.subTest(args): self.assertEqual(e.region_check(*args)[0], kind)
+    def test_company_size(self):
+        for text, size in (("기업형태 중소기업, 주식회사 업종", "small"), ("기업구분 중견기업", "large"), ("기업규모: 1000대기업", "large"), ("기업형태 주식회사", ""),
+                           ("대기업 고객사 프로젝트", ""), ("기업형태 전체 대기업 중견기업 중소기업", ""), ("기업형태 대기업 추천 기업형태 중소기업", ""), ("", "")):
+            with self.subTest(text): self.assertEqual(e.company_size(text), size)
+    def test_places(self):
+        def place(**a): return {"address": a}
+        self.assertEqual(e.job_places({"jobLocation": place(addressCountry={"name": "KR"}, addressRegion="서울")}), ["서울"])
+        self.assertEqual(e.job_places({"jobLocation": [place(addressCountry="KR", streetAddress="부산 해운대구 1"), place(streetAddress="서울 중구 1"), place(addressCountry="US", addressRegion="CA"), place(addressLocality="Tokyo")]}), ["부산 해운대구 1", "서울 중구 1"])
+    def test_employment(self):
+        for value, kind in (("FULL_TIME", "정규직"), (["FULL_TIME"], "정규직"), (["FULL_TIME", "CONTRACTOR"], "계약직"), ("INTERN", "인턴"), ("OTHER", ""), (None, "")):
+            self.assertEqual(e.employment_kind(value), kind)
 
 OK, NO, ASK = "신입 백엔드 서버 개발", "신입 백엔드 서버 개발<br>2026년 8월 이전 졸업자만 지원", "신입 백엔드 서버 개발<br>2026년 8월 졸업자"
 

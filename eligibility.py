@@ -3,7 +3,10 @@
 check() returns ("", "") when nothing conflicts, ("제외", reason) for a clear conflict and
 ("검토", reason) when the wording needs a person. Preferred qualifications are ignored."""
 import html
+import json
 import re
+from functools import lru_cache
+from pathlib import Path
 
 GRADUATION = (2027, 2)
 HEAD = r"(?:우대\s*(?:사항|조건|자격)|자격\s*요건|지원\s*자격|필수\s*(?:자격|사항|요건)|주요\s*업무|담당\s*업무|preferred qualifications|nice to have|(?:basic|minimum|required) qualifications)"
@@ -82,8 +85,90 @@ def graduation_check(*texts):
         return "제외", "졸업 시기 불일치"
     return ("검토", "졸업 시기 조건 확인 필요") if "검토" in kinds else ("", "")
 
+# "3+ years", "at least 2 years", "2-4 years". The lower bound decides, so "0-2 years" is fine.
+YEARS = re.compile(r"(?<![\d.])(?<!\d[-–~])(?<!\d [-–~] )(\d{1,2})\s*(?:\+|or more)?\s*(?:(?:[-–—~]|to)\s*\d{1,2}\s*\+?\s*)?(?:years?|yrs?)\b", re.I)
+ENGLISH_REQUIRED = re.compile(r"\bat least\b|\bmin(?:imum|\.)|\brequir|\bmust\b|\d\s*\+|\bor more\b|^\W*\d", re.I)
+
+def english_experience(line):
+    if not re.search(r"\bexperience\b", line, re.I) or not ENGLISH_REQUIRED.search(line) or OPEN_TO_NEW.search(line):
+        return False
+    return any(int(m[1]) >= 1 and not re.search(r"(?:up to|less than|under|within|maximum(?: of)?)\s*$", line[:m.start()], re.I)
+               for m in YEARS.finditer(line))
+
+def experience_check(title, *texts):
+    """English experience requirements. A junior title contradicts them, so a person decides."""
+    if not any(english_experience(line) for text in (title, *texts) for line in segments(text)):
+        return "", ""
+    junior = re.search(r"신입|인턴|\b(?:intern(?:ship)?|junior)\b", str(title or ""), re.I) or OPEN_TO_NEW.search(str(title or ""))
+    return ("검토", "신입·경력 조건 상충") if junior else ("제외", "경력 필수")
+
+def strictest(*results):
+    """The first '제외', else the first '검토', else ("", "")."""
+    return next((r for kind in ("제외", "검토") for r in results if r[0] == kind), ("", ""))
+
+METRO = re.compile(r"서울|경기|인천|수도권|재택|성남|분당|판교|과천|수원|부천|고양시|용인|안양|광명|하남|김포|화성시|동탄|평택|안산|의정부|파주|시흥|군포|구리시|남양주|의왕|이천시|안성시|양주시|오산시|송도"
+                   r"|\b(?:Seoul|Gyeonggi|Incheon|Pangyo|Bundang|Seongnam|Suwon|remote)\b", re.I)
+PROVINCES = re.compile(r"부산|대구|광주|대전|울산|세종|강원|충북|충남|충청|전북|전남|전라|경북|경남|경상|제주"
+                       r"|\b(?:Busan|Daegu|Gwangju|Daejeon|Ulsan|Sejong|Gangwon|Chungcheong|Jeolla|Gyeongsang|Jeju)", re.I)
+KOREA = {"KR", "KOR", "KOREA", "SOUTH KOREA", "REPUBLIC OF KOREA", "대한민국", "한국"}
+SIZE = re.compile(r"(?:기업\s*(?:형태|구분|규모)|회사\s*규모)\s*[:：]?\s*(?=([^\n]{0,25}))")
+SIZE_NAME = re.compile(r"대기업|중견기업|중소기업|소기업|스타트업")
+
+def job_places(job):
+    """Korean workplaces of a JobPosting. Without a country the address itself must name a Korean region."""
+    places = job.get("jobLocation") or []
+    out = []
+    for place in [places] if isinstance(places, dict) else places if isinstance(places, list) else []:
+        address = place.get("address") if isinstance(place, dict) else None
+        if not isinstance(address, dict):
+            continue
+        country = address.get("addressCountry") or ""
+        country = str(country.get("name", "") if isinstance(country, dict) else country).strip().upper()
+        text = " ".join(str(address.get(k) or "") for k in ("addressRegion", "addressLocality"))
+        text = " ".join((text if text.strip() else str(address.get("streetAddress") or "")).split())
+        if text and (country in KOREA or not country and (METRO.search(text) or PROVINCES.search(text))):
+            out.append(text)
+    return list(dict.fromkeys(out))
+
+def company_size(text):
+    """'large' or 'small' from an explicit company-size field; "" when absent or contradictory."""
+    # A search form lists every size after the label, which is contradictory too.
+    names = [n for x in SIZE.findall(str(text or "")) for n in SIZE_NAME.findall(x)]
+    kinds = {"large" if n in ("대기업", "중견기업") else "small" for n in names}
+    return kinds.pop() if len(kinds) == 1 else ""
+
+@lru_cache(maxsize=1)
+def _targets():
+    root = Path(__file__).parent
+    core = json.loads((root/"sources.json").read_text(encoding="utf-8"))
+    deep = json.loads((root/"deep_sources.json").read_text(encoding="utf-8"))
+    return [s["company"] for s in core]+[s["company"] for s in deep if s.get("large") or s.get("named") or s.get("global")]
+
+@lru_cache(maxsize=2048)
+def targeted(company):
+    """Employers this repository collects by name, wherever the job is."""
+    from job_identity import same_employer
+    return any(same_employer(company, name) for name in _targets())
+
+def region_check(location, company, size=""):
+    """Outside the capital area only large and mid-sized employers are saved; an unknown size waits for review."""
+    if not str(location or "").strip() or METRO.search(location) or size == "large" or targeted(company):
+        return "", ""
+    return ("제외", "수도권 외 중소기업") if size == "small" else ("검토", "수도권 외 근무지: 기업 규모 확인 필요")
+
+def employment_kind(value):
+    """'정규직', '인턴', '계약직' or "" from schema.org employmentType (string or list)."""
+    text = " ".join(map(str, value)) if isinstance(value, list) else str(value or "")
+    if re.search(r"인턴|\bintern(?:ship)?\b", text, re.I):
+        return "인턴"
+    if re.search(r"계약|기간제|contract|temporary", text, re.I):
+        return "계약직"
+    return "정규직" if re.search(r"정규직|full[_ -]?time|permanent", text, re.I) else ""
+
 def check(title, description=""):
-    unclear = ""
+    kind, unclear = experience_check(title, description)
+    if kind == "제외":
+        return kind, unclear
     lines = [*segments(title), *segments(description)]
     for line in lines:
         if DEGREE.search(line) and not BACHELOR.search(line):

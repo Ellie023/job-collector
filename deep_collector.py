@@ -32,7 +32,6 @@ NONTECH = re.compile(r"인재\s*개발|신인\s*개발|\bHRD\b|디자이너|desi
 FRONT = re.compile(r"프론트엔드|front[ -]?end|frontend", re.I)
 TALENT = re.compile(r"인재풀|인재DB|채용관심등록|expression of interest|talent pool|talent community", re.I)
 KR = re.compile(r"대한민국|한국|서울|판교|성남|경기|인천|수원|대전|부산|대구|제주|광주|울산|세종|충청|전라|경상|강원|Seoul|South Korea|Republic of Korea|Korea(?:, Republic of)?|Pangyo|Seongnam|Incheon|Gyeonggi|Busan|Daejeon", re.I)
-METRO = re.compile(r"서울|판교|성남|경기|인천|수원|재택|수도권|Seoul|Pangyo|Seongnam|Incheon|Gyeonggi|remote",re.I)
 REQUIRED_EXP = re.compile(r"(?:경력|실무)\s*(?:최소\s*)?[1-9]\d*\s*년\s*(?:이상|필수)|(?:at least|minimum(?: of)?)\s*[1-9]\d*\+?\s*years?|\b[1-9]\d*\+\s*years?\b|\b[1-9]\d*\s+years?\s+of\s+(?:[\w-]+\s+){0,5}experience|\b[1-9]\d*\s*[-–—~]\s*\d+\s*years?\b|\b[1-9]\d*\s+years?\s+(?:working|work|relevant|professional)\s+experience",re.I)
 # Korean word order "3년 이상의 백엔드 개발 경험"; not applied when the same line also accepts new grads.
 KO_EXP = re.compile(r"[1-9]\d*\s*년\s*(?:차\s*)?이상[^\n.]{0,60}(?:경력|경험|실무)|(?:경력|경험|실무)[^\n.]{0,15}?[1-9]\d*\s*년\s*(?:차\s*)?이상|경력\s*[1-9]\d*\s*[~–-]\s*\d+\s*년",re.I)
@@ -147,6 +146,10 @@ def role_excerpt(text):
     match=re.search(r"(?:the opportunity|what you.ll build|what you.ll do|responsibilities|담당업무|주요업무|직무 내용|업무내용)",text,re.I)
     return norm(text[match.start():] if match else text)[:1000]
 
+def region_check(src,company,location,text):
+    if not KR.search(location or "") or src.get("large") or src.get("named") or src.get("global") or src.get("public"): return "",""
+    return eligibility.region_check(location,company,eligibility.company_size(text))
+
 def row_for(src,url,title,text,*,company="",location="",number="",posted="",deadline=None,employment="",official=True,apply_evidence=False):
     import html
     title=norm(html.unescape(title or "")); text=str(text or "")
@@ -164,8 +167,7 @@ def row_for(src,url,title,text,*,company="",location="",number="",posted="",dead
         return None,"해외 근무"
     if src.get("portal") and not company: return None,"실제 채용 기업 미확인"
     company=company or src["company"]
-    if location and KR.search(location) and not METRO.search(location) and not (src.get("large") or src.get("named") or src.get("global") or src.get("public")):
-        return None,"중소/규모 미확인 비수도권"
+    if region_check(src,company,location,text)[0]=="제외": return None,"수도권 외 중소기업"
     fit="상" if STRONG.search(title) or (TECH.search(title) and len(set(x.casefold() for x in STRONG.findall(text[:4000])))>=2) else "중" if TECH.search(title) else "하"
     if fit=="하" and (src.get("public") or not (src.get("large") or src.get("global") or src.get("named"))): return None,"중 이상 조건 불충족"
     if re.search(r"2027\s*년?\s*(?:1\s*학기|spring semester).{0,45}(?:재학|enroll)",text,re.I): return None,"2027년 1학기 재학 필수 가능성; 검토"
@@ -454,7 +456,7 @@ def collect_source(src,args,sheet=None):
             details+=1; row,why=row_for(src,url,title,**fields)
             if not row:
                 review.append({"url":url,"title":title,"reason":why}); continue
-            limit,why=eligibility.graduation_check(title,fields.get("text"))
+            limit,why=eligibility.strictest(eligibility.graduation_check(title,fields.get("text")),region_check(src,row[1],row[12],fields.get("text")))
             if limit:
                 review.append({"url":url,"title":title,"reason":why})
                 if sheet and limit=="검토":
@@ -477,7 +479,7 @@ def collect_source(src,args,sheet=None):
             if not src.get("portal") and not src.get("shared") and TECH.search(label) and JUNIOR.search(label):
                 location=(info or {}).get("location") or next((m.group(0) for m in KR.finditer(label)), "")
                 row,_=row_for(src,url,card(src,label)[0] if src.get("card_title") else label,label,location=location,deadline=card(src,label)[2])
-                if row:
+                if row and not region_check(src,row[1],location,label)[0]:
                     row[17]="공식 목록만 확인; 상세/접수/자격 미확인"
                     found+=1; candidates.append(row)
                     if sheet:
