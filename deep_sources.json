@@ -268,8 +268,7 @@
     "company": "Atlassian",
     "url": "https://www.atlassian.com/company/careers/all-jobs",
     "detail": "/careers/[^/?#]+/[0-9]+",
-    "global": true,
-    "max_details": 200
+    "global": true
   },
   {
     "day": 1,
@@ -318,7 +317,10 @@
     "url": "https://www.hanwhain.com/portal/apply/recruit",
     "detail": "/portal/apply/(?:recruit[-/])?(?:view|detail)|/portal/apply/recruit/[^/?#]+|/portal/apply/recruit\\?[^#]*(?:seq|id|no)=",
     "large": true,
-    "shared": true
+    "shared": true,
+    "api": {
+      "type": "hanwha"
+    }
   },
   {
     "day": 2,
@@ -346,18 +348,23 @@
     "group": "게임 기업",
     "company": "스마일게이트",
     "url": "https://careers.smilegate.com/apply",
-    "detail": "/apply/[^?#]*view|/apply/[^/?#]*[0-9]+",
+    "detail": "/apply/announce/view\\?seq=[0-9]+",
     "large": true,
-    "card_title": true
+    "card_title": true,
+    "api": {
+      "type": "smilegate"
+    }
   },
   {
     "day": 2,
     "group": "게임 기업",
     "company": "엔씨소프트",
     "url": "https://careers.ncsoft.com/apply/list",
-    "detail": "/apply/(?:view|detail|list)/[^/?#]+|/apply/(?:view|detail)\\?",
+    "detail": "/apply/view/[0-9]+",
     "large": true,
-    "probe": "a[href^='javascript']:has-text('경력'), a[href^='javascript']:has-text('인턴')"
+    "api": {
+      "type": "ncsoft"
+    }
   },
   {
     "day": 2,

@@ -189,7 +189,58 @@ def oracle(src, api, read):
     return list(out.values()), len(out) == total
 
 
-ADAPTERS = {"oracle": oracle, "ashby": ashby, "amazon": amazon, "pcsx": pcsx, "workday": workday, "jumpit": jumpit}
+def ncsoft(src, api, read):
+    out = {}; total = None; page = 1
+    while total is None or len(out) < total:
+        d = need(get_json(read, "https://careers.ncsoft.com/interface/apply/list", f"order_type=ORDER_ETC&order_direction=desc&page={page}&pagesize=20&channelCds=&keywords=&job_group_cd=&search_text=&job_type_cd=&companyIds=").get("result"), dict, "NC schema")
+        d = need(d.get("data"), dict, "NC data"); jobs = need(d.get("record"), list, "NC records"); total = need(d.get("record_count"), int, "NC total")
+        fresh = [j for j in jobs if j["jopenId"] not in out]
+        if not fresh:
+            break
+        for j in fresh:
+            out[j["jopenId"]] = (f"https://careers.ncsoft.com/apply/view/{j['jopenId']}?companyId={j['regOpId']}", j["jopenNm"], dict(
+                text="", company=src["company"], number=j.get("jopenNo") or "", posted=(j.get("startDt") or "").replace(".", "-"),
+                deadline=(j.get("endDt") or "").replace(".", "-") or None, official=True, _page=True, _experienced=j.get("channelNm") == "경력"))
+        page += 1
+    return list(out.values()), len(out) == total
+
+
+def smilegate(src, api, read):
+    out = {}; total = None; page = 1
+    while total is None or len(out) < total:
+        d = get_json(read, "https://careers.smilegate.com/api/apply/announce/guest", {"careerTypeCd": [], "companyCd": [], "gameGenreCd": [], "hireTypeCd": [],
+                     "jobDtlCd": [], "jobMainCd": [], "pageIndex": page, "pageSize": 20, "projectSeq": None, "usreId": None})
+        jobs = need(d.get("announce"), list, "Smilegate schema"); total = need(d.get("announceCount"), int, "Smilegate total")
+        fresh = [j for j in jobs if j["announceSeq"] not in out]
+        if not fresh:
+            break
+        for j in fresh:
+            end = str(j.get("endDate") or "")
+            out[j["announceSeq"]] = (f"https://careers.smilegate.com/apply/announce/view?seq={j['announceSeq']}", j["title"], dict(
+                text="", company=src["company"], number=str(j["announceSeq"]), employment=j.get("hireTypeNm") or "",
+                deadline=f"{end[:4]}-{end[4:6]}-{end[6:]}" if re.fullmatch(r"\d{8}", end) else None, official=True, _page=True, _experienced=j.get("careerTypeNm") == "경력"))
+        page += 1
+    return list(out.values()), len(out) == total
+
+
+def hanwha(src, api, read):
+    """Group portal. Its detail address is not known, so rows point at the official list."""
+    out = {}; page = 0; more = True
+    while more and page < 60:
+        d = need(get_json(read, "https://hwadm.hanwhain.com/new-backend/portal/api/rcRecruit/search-rcrt", {"langCd": "ko", "searchText": "", "sdSeqList": None,
+                 "rtNrcrtYn": "", "rtCarrYn": "", "rtIntnYn": "", "rtPermanentWorkYn": "", "rtTempWorkYn": "", "djSeqList": None, "rjSeqList": None, "page": page, "size": 20}).get("data"), dict, "Hanwha schema")
+        jobs = need(d.get("list"), list, "Hanwha list"); more = need(d.get("hasNext"), bool, "Hanwha paging") and bool(jobs)
+        for j in jobs:
+            if re.sub(r"\s", "", str(j.get("sdNm"))) != "한화시스템/ICT":
+                continue
+            out[j["rtSeq"]] = (src["url"], j["rtNm"], dict(text=j["rtNm"], company=src["company"], number=str(j["rtSeq"]),
+                               posted=(j.get("rtAcptStrtDttm") or "")[:10].replace(".", "-"),
+                               deadline=(j.get("rtAcptEndDttm") or "").replace(".", "-").replace(" ", "T") or None, official=True))
+        page += 1
+    return list(out.values()), not more
+
+
+ADAPTERS = {"ncsoft": ncsoft, "smilegate": smilegate, "hanwha": hanwha, "oracle": oracle, "ashby": ashby, "amazon": amazon, "pcsx": pcsx, "workday": workday, "jumpit": jumpit}
 
 
 def fetch(src, read):

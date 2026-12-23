@@ -98,6 +98,23 @@ class AdapterTests(unittest.TestCase):
         self.assertTrue(complete); self.assertEqual(len(items), 26); self.assertTrue(items[0][2]["_page"])
 
 
+    def test_company_portals(self):
+        nc = [{"jopenId": i, "jopenNo": f"2026-{i}", "regOpId": "NCH", "jopenNm": n, "startDt": "2026.12.21", "endDt": "2099.02.20", "channelNm": ch} for i, n, ch in
+              ((1, "게임 서버 프로그래머 모집", "경력"), (2, "[계약직] 서버 시스템 엔지니어 모집", "경력"), (3, "서버 개발 인턴", "신입"))]
+        read = reader(lambda u, b: {"result": {"data": {"record_count": 3, "record": nc[(int(b.split("page=")[1].split("&")[0])-1)*2:][:2]}}})
+        page = d.ListingHTML("https://careers.ncsoft.com/"); page.feed("서버 시스템 운영 " * 40)
+        with patch.object(d, "read_http", read), patch.object(d, "get_page", return_value=page), patch.object(d.time, "sleep"):
+            r = d.collect_source(src("엔씨소프트"), args())
+        self.assertEqual(r["status"], "검색 성공"); self.assertEqual([c[3] for c in r["candidates"]], [nc[1]["jopenNm"], nc[2]["jopenNm"]])
+        self.assertEqual(r["candidates"][0][4], "https://careers.ncsoft.com/apply/view/2?companyId=NCH")
+        sg = [{"announceSeq": 9, "title": "Test Engineer 담당 (계약직)", "careerTypeNm": "경력무관", "hireTypeNm": "계약직", "endDate": "20991231"}]
+        items, complete = a.fetch(src("스마일게이트"), reader(lambda u, b: {"announceCount": 1, "announce": sg}))
+        self.assertTrue(complete); self.assertEqual(items[0][2]["deadline"], "2099-12-31")
+        hw = [[{"sdNm": "한화시스템/ICT", "rtNm": "클라우드 엔지니어 신입 채용", "rtSeq": 1, "rtAcptEndDttm": "2099.12.27 15:00"}], [{"sdNm": "한화시스템/방산", "rtNm": "서버", "rtSeq": 2}]]
+        items, complete = a.fetch(src("한화시스템 ICT"), reader(lambda u, b: {"data": {"hasNext": b["page"] == 0, "list": hw[b["page"]]}}))
+        self.assertTrue(complete); self.assertEqual([i[2]["deadline"] for i in items], ["2099-12-27T15:00"])
+
+
 class ListingTests(unittest.TestCase):
     def test_card_title_deadline_and_closed(self):
         s = src("카카오뱅크")
@@ -119,6 +136,12 @@ class ListingTests(unittest.TestCase):
             title, f = d.detail_fields(s, "https://jobs.apple.com/ko-kr/details/1", "Test Engineer", args())
         self.assertIsNotNone(d.row_for(s, "https://jobs.apple.com/ko-kr/details/1", title, **f)[0])
         self.assertIsNotNone(d.row_for(src("카카오뱅크"), "https://recruit.kakaobank.com/jobs/1", "어플리케이션 보안 담당자 (계약직)", "")[0])
+
+    def test_time_limit_is_reported_as_partial(self):
+        item = ("https://job-boards.greenhouse.io/moloco/jobs/1", "Software Engineer Intern", dict(text="server development", location="Seoul", company="몰로코"))
+        with patch.object(d, "source_listing", return_value=([item, item], True, [], True)):
+            r = d.collect_source(src("몰로코"), args(source_seconds=-1))
+        self.assertEqual(r["status"], "부분 확인"); self.assertIn("시간 한도", r["reason"])
 
     def test_title_filters(self):
         k = src("크래프톤"); row = lambda t: d.row_for(k, "https://job-boards.greenhouse.io/krafton/jobs/1", t, "server", location="Seoul")[0]

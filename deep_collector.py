@@ -84,8 +84,8 @@ def source_error(exc):
 
 def read_http(url, accept="text/html", timeout=10, limit=6_000_000, body=None):
     headers={"User-Agent":"Mozilla/5.0 CareerMonitor/1.0","Accept":accept}
-    if body is not None: headers["Content-Type"]="application/json"
-    req=urllib.request.Request(url,headers=headers,data=None if body is None else json.dumps(body).encode())
+    if body is not None: headers["Content-Type"]="application/x-www-form-urlencoded" if isinstance(body,str) else "application/json"
+    req=urllib.request.Request(url,headers=headers,data=None if body is None else (body if isinstance(body,str) else json.dumps(body)).encode())
     for wait in (15,40,None):
         try:
             with urllib.request.urlopen(req,timeout=timeout) as r:
@@ -325,11 +325,6 @@ def browser_page(url,max_pages=1,trace=None):
                     if nxt is None: page.evaluate("window.scrollTo(0, document.body.scrollHeight)")  # infinite scroll
                     else: nxt.click(timeout=4000)
                 except Exception: break  # keep the pages already read; never claimed complete
-            if trace is not None and trace.get("probe"):
-                # Open one script-only card to learn its public detail address.
-                try:
-                    page.locator(trace["probe"]).first.click(timeout=4000); page.wait_for_timeout(2500); trace["probe_url"]=page.url
-                except Exception as exc: trace["probe_url"]=type(exc).__name__
             if trace is not None:
                 # Script-only links and pager markup, to write a parser from.
                 trace["scripted"]=page.evaluate("""() => [...document.querySelectorAll('[onclick],a[href^="javascript:"]')].map(e => (e.getAttribute('onclick')||e.getAttribute('href')).slice(0,90)+' | '+(e.innerText||'').trim().slice(0,40)).slice(0,400)""")
@@ -436,12 +431,18 @@ def collect_source(src,args,sheet=None):
     # itself identifies the same public URL with the same title.
     existing=sheet.read(DB,"A:S")[1:] if sheet else []
     scan=items if complete and all(x[2] is not None for x in items) else sorted(items,key=lambda x: (not (TECH.search(x[1]) and JUNIOR.search(x[1])),not TECH.search(x[1])))[:max(args.max_details,src.get("max_details",0))]
+    started=time.monotonic(); stopped=False
     for url,label,info in scan:
+        if time.monotonic()-started>getattr(args,"source_seconds",240):
+            # One slow or throttled site must not consume the whole day's run.
+            stopped=True; errors.append("출처별 시간 한도 도달"); break
         if not TECH.search(label) and not JUNIOR.search(label) and info is None:
             continue
         lazy=info is not None and (info.get("_detail") or info.get("_page"))
         if (info is None or lazy) and any(len(r)>4 and r[4] and canonical(str(r[4]))==canonical(url) and key(r[3]) in (key(label),key(card(src,label)[0])) for r in existing):
             duplicates+=1; continue
+        if info is not None and info.get("_experienced") and not re.search(r"신입|인턴|계약직|어시스턴트|intern|assistant",label,re.I):
+            review.append({"url":url,"title":label,"reason":"경력 채용 구분"}); continue
         try:
             if lazy:
                 # Reject on title/location first, so only plausible roles cost a request.
@@ -456,7 +457,7 @@ def collect_source(src,args,sheet=None):
                     extra={k:page[k] for k in ("text","deadline","employment")}
                 if not norm(extra.get("text")): raise RuntimeError("detail unavailable")
                 fields.update({k:v for k,v in extra.items() if v})
-            elif info is not None: title=label; fields=info
+            elif info is not None: title=label; fields={k:v for k,v in info.items() if not k.startswith("_")}
             else:
                 if src.get("card_title") and card(src,label)[3]:
                     review.append({"url":url,"title":label,"reason":"마감 표시"}); continue
@@ -490,7 +491,7 @@ def collect_source(src,args,sheet=None):
                             else: duplicates+=1
                         except Exception as db_exc:
                             store_error=True; errors.append("DB 쓰기/재조회 불확실 "+db_error(db_exc)); break
-    total_scanned=len(scan)==len(items)
+    total_scanned=len(scan)==len(items) and not stopped
     status="접근 실패" if not loaded else "검색 성공" if complete and total_scanned and not errors and not store_error else "부분 확인"
     # HTML generic pagination / zero links does NOT prove empty inventory.
     count=found if items or (complete and loaded) else "미확인"
@@ -523,7 +524,7 @@ def audit(sources,args):
     """Read-only listing check. Prints to the log what is needed to repair a source."""
     out=[]
     for s in sources:
-        args.trace={"probe":s["probe"]} if s.get("probe") else {}
+        args.trace={}
         try: items,complete,errors,loaded=source_listing(s,args)
         except Exception as exc: items,complete,errors,loaded=[],False,[source_error(exc)],False
         state="접근 실패" if not loaded else "전체 확인" if complete else "링크 확보" if items else "링크 미확보"
@@ -548,6 +549,7 @@ def main():
     ap.add_argument("--check-db",action="store_true",help="authenticate/read DB only (no writes unless --write)")
     ap.add_argument("--browser",action="store_true"); ap.add_argument("--max-pages",type=int,default=3); ap.add_argument("--max-details",type=int,default=100)
     ap.add_argument("--report",default="deep-report.json")
+    ap.add_argument("--source-seconds",type=int,default=240,help="detail time limit per source")
     ap.add_argument("--audit",action="store_true",help="listing check only: no details, no DB")
     args=ap.parse_args()
     sources=json.loads((ROOT/"deep_sources.json").read_text())
