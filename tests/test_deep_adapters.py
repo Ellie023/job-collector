@@ -113,6 +113,13 @@ class ListingTests(unittest.TestCase):
         self.assertEqual([c[3] for c in r["candidates"]], ["서버 엔지니어"]); self.assertIsInstance(r["candidates"][0][8], float)
         self.assertEqual({x["reason"] for x in r["review"]}, {"마감 표시", "경력/학위 필수 또는 경력 전용"})
 
+    def test_country_filtered_list_supplies_missing_location(self):
+        s = src("애플코리아"); h = d.ListingHTML(s["url"]); h.feed("<h1>Test Engineer</h1>" + "Build server systems. " * 20)
+        with patch.object(d, "get_page", return_value=h):
+            title, f = d.detail_fields(s, "https://jobs.apple.com/ko-kr/details/1", "Test Engineer", args())
+        self.assertIsNotNone(d.row_for(s, "https://jobs.apple.com/ko-kr/details/1", title, **f)[0])
+        self.assertIsNotNone(d.row_for(src("카카오뱅크"), "https://recruit.kakaobank.com/jobs/1", "어플리케이션 보안 담당자 (계약직)", "")[0])
+
     def test_title_filters(self):
         k = src("크래프톤"); row = lambda t: d.row_for(k, "https://job-boards.greenhouse.io/krafton/jobs/1", t, "server", location="Seoul")[0]
         for t in ("Research Engineer (2년 이상 / 인턴)", "위협 대응 엔지니어 (5~8년)", "인재개발(HRD) 운영 담당자", "신인개발 (인턴/신입)", "Postdoctoral Researcher - LLMs"): self.assertIsNone(row(t), t)

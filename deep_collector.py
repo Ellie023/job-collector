@@ -20,7 +20,7 @@ import deep_adapters
 
 TASK = "요일별 심층 탐색"
 DAYS = {"mon": 1, "tue": 2, "wed": 3, "thu": 4, "fri": 5}
-TECH = re.compile(r"백엔드|서버|클라우드|인프라|시스템|전산|정보보안|네트워크|데이터|개발자|개발|엔지니어|소프트웨어|임베디드|자동화|테스트|아키텍처|기술지원|\b(?:backend|back-end|server|cloud|infra(?:structure)?|system|network|security|data|software|developer|engineer|devops|sre|ml|ai|qa|test|architect|technical support|technical operations)\b", re.I)
+TECH = re.compile(r"보안|취약점|아키텍트|머신러닝|DevSecOps|MLOps|machine learning|백엔드|서버|클라우드|인프라|시스템|전산|정보보안|네트워크|데이터|개발자|개발|엔지니어|소프트웨어|임베디드|자동화|테스트|아키텍처|기술지원|\b(?:backend|back-end|server|cloud|infra(?:structure)?|system|network|security|data|software|developer|engineer|devops|sre|ml|ai|qa|test|architect|technical support|technical operations)\b", re.I)
 STRONG = re.compile(r"백엔드|서버|클라우드|인프라|분산|시스템|전산|네트워크|Docker|Kubernetes|Python|FastAPI|AWS|PostgreSQL|\b(?:backend|back-end|server|cloud|infra(?:structure)?|system|network|devops|sre|platform engineering|distributed|container)\b", re.I)
 PUBLIC_TECH = re.compile(r"백엔드|서버|클라우드|인프라|전산|정보시스템|시스템|정보보안|네트워크|DevOps|SRE|backend|server|cloud|infrastructure|network|system", re.I)
 JUNIOR = re.compile(r"신입|경력\s*무관|인턴|어시스턴트|주니어|졸업예정|경력\s*없이|\b(?:intern(?:ship)?|entry[- ]level|junior|new[- ]grad(?:uate)?|graduate|associate|assistant)\b", re.I)
@@ -302,7 +302,7 @@ def browser_page(url,max_pages=1,trace=None):
                     if "json" in res.headers.get("content-type",""):
                         u=urllib.parse.urlsplit(res.url); trace.setdefault("json",{})[u.netloc+u.path]=res.status
                         if re.search(r"recruit|rcrt|apply|job|announce|list",u.path,re.I) and u.hostname.split(".")[-2:]==urllib.parse.urlsplit(url).hostname.split(".")[-2:]:
-                            try: trace.setdefault("calls",[]).append([res.request.method,res.url[:400],(res.request.post_data or "")[:300],res.text()[:900]])
+                            try: trace.setdefault("calls",[]).append([res.request.method,res.url[:400],(res.request.post_data or "")[:300],res.text()[:3500]])
                             except Exception: pass
                 page.on("response",note)
             res=page.goto(url,wait_until="domcontentloaded",timeout=18000)
@@ -325,6 +325,11 @@ def browser_page(url,max_pages=1,trace=None):
                     if nxt is None: page.evaluate("window.scrollTo(0, document.body.scrollHeight)")  # infinite scroll
                     else: nxt.click(timeout=4000)
                 except Exception: break  # keep the pages already read; never claimed complete
+            if trace is not None and trace.get("probe"):
+                # Open one script-only card to learn its public detail address.
+                try:
+                    page.locator(trace["probe"]).first.click(timeout=4000); page.wait_for_timeout(2500); trace["probe_url"]=page.url
+                except Exception as exc: trace["probe_url"]=type(exc).__name__
             if trace is not None:
                 # Script-only links and pager markup, to write a parser from.
                 trace["scripted"]=page.evaluate("""() => [...document.querySelectorAll('[onclick],a[href^="javascript:"]')].map(e => (e.getAttribute('onclick')||e.getAttribute('href')).slice(0,90)+' | '+(e.innerText||'').trim().slice(0,40)).slice(0,400)""")
@@ -382,7 +387,11 @@ def source_listing(src,args):
     # Never claim complete based on a generic Next button.
     if args.browser and not (src.get("page_param") and links(src,raw)):
         try:
-            h=browser_page(src["url"],limit,trace); raw.extend(h.links)
+            try: h=browser_page(src["url"],limit,trace)
+            except Exception as exc:
+                if str(exc).startswith("browser HTTP"): raise  # a refusal is final
+                time.sleep(5); h=browser_page(src["url"],limit,trace)
+            raw.extend(h.links)
             # The browser reading succeeded, so an earlier plain HTTP refusal is not a gap.
             if not loaded: errors=[e for e in errors if not e.startswith(("HTTP ","URLError","TimeoutError"))]
             loaded=True
@@ -416,7 +425,7 @@ def detail_fields(src,url,label,args):
         q=urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)
         number=next((q[k][0] for k in ("annoId","id","jobId","rec_idx","recruitId") if k in q),"")
         if not number: number=urllib.parse.urlsplit(url).path.rstrip("/").split("/")[-1]
-    return title,dict(text=desc,company=company,location=location_of(j) or location_text(desc),
+    return title,dict(text=desc,company=company,location=location_of(j) or location_text(desc) or src.get("listed_in",""),
                       number=number,posted=j.get("datePosted",""),deadline=j.get("validThrough") or card_end,
                       employment=j.get("employmentType",""),official=not src.get("portal") or bool(src.get("public")))
 
@@ -514,7 +523,7 @@ def audit(sources,args):
     """Read-only listing check. Prints to the log what is needed to repair a source."""
     out=[]
     for s in sources:
-        args.trace={}
+        args.trace={"probe":s["probe"]} if s.get("probe") else {}
         try: items,complete,errors,loaded=source_listing(s,args)
         except Exception as exc: items,complete,errors,loaded=[],False,[source_error(exc)],False
         state="접근 실패" if not loaded else "전체 확인" if complete else "링크 확보" if items else "링크 미확보"

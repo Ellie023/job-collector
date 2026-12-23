@@ -6,7 +6,9 @@
     "url": "https://www.google.com/about/careers/applications/jobs/results/?location=Korea%2C%20Republic%20of",
     "detail": "/jobs/results/[0-9]+-",
     "global": true,
-    "max_pages": 5
+    "max_pages": 5,
+    "card_title": true,
+    "listed_in": "한국 (목록 근무지 필터)"
   },
   {
     "day": 1,
@@ -16,7 +18,8 @@
     "detail": "/details/[0-9]+",
     "global": true,
     "page_param": "page",
-    "max_pages": 10
+    "max_pages": 10,
+    "listed_in": "한국 서울 (목록 근무지 필터)"
   },
   {
     "day": 1,
@@ -99,7 +102,8 @@
     "hosts": [
       "careers.ibm.com"
     ],
-    "global": true
+    "global": true,
+    "max_pages": 6
   },
   {
     "day": 1,
@@ -352,7 +356,8 @@
     "company": "엔씨소프트",
     "url": "https://careers.ncsoft.com/apply/list",
     "detail": "/apply/(?:view|detail|list)/[^/?#]+|/apply/(?:view|detail)\\?",
-    "large": true
+    "large": true,
+    "probe": "a[href^='javascript']:has-text('경력'), a[href^='javascript']:has-text('인턴')"
   },
   {
     "day": 2,

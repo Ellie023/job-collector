@@ -169,11 +169,12 @@ def oracle(src, api, read):
     def ask(rest):
         items = need(get_json(read, base + rest).get("items"), list, "Oracle schema")
         return need(items[0] if items else None, dict, "Oracle result")
-    first = ask("facetsList=LOCATIONS,limit=1,sortBy=POSTING_DATES_DESC")
+    # The unfiltered facet lists only the largest locations, so narrow it by keyword first.
+    first = ask("facetsList=LOCATIONS,limit=1,keyword=%22Korea%22,sortBy=RELEVANCY")
     places = need(first.get("locationsFacet"), list, "Oracle location facet")
     ids = [str(p["Id"]) for p in places if KOREA.match(str(p.get("Name", "")).strip())]
     if not ids:
-        raise SchemaError("no Korea location facet among " + str(len(places)))
+        raise SchemaError("no Korea location facet: " + ", ".join(str(p.get("Name")) for p in places[:12]))
     out = {}; total = None; offset = 0
     while total is None or offset < total:
         d = ask(f"facetsList=LOCATIONS,limit=25,offset={offset},sortBy=POSTING_DATES_DESC,selectedLocationsFacet={ids[0]}")
