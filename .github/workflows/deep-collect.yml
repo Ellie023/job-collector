@@ -1,0 +1,109 @@
+name: Weekday deep job collection
+on:
+  push:
+    branches: ['feature/weekday-deep', 'fix/weekday-source-coverage']
+    paths: ['deep_collector.py', 'deep_adapters.py', 'db_smoke.py', 'deep_sources.json', 'tests/test_deep_collector.py', 'tests/test_deep_adapters.py', '.github/workflows/deep-collect.yml']
+  workflow_dispatch:
+    inputs:
+      day:
+        description: 'Optional weekday: mon/tue/wed/thu/fri/weekend (empty = KST today)'
+        type: string
+        default: ''
+      source:
+        description: 'Optional exact company/group; overrides day'
+        type: string
+        default: ''
+      write:
+        description: 'Append actual new candidates and deep coverage/history'
+        type: boolean
+        default: false
+  schedule:
+    - cron: '0 2 * * *' # 11:00 KST, weekend recovery
+permissions:
+  contents: read
+concurrency:
+  group: core-job-collector
+  cancel-in-progress: false
+jobs:
+  source-audit:
+    # Read-only listing check of all sources from the runner's own network. No secrets.
+    if: github.event_name == 'push' && !contains(github.event.head_commit.message, '[deep-db-smoke]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        day: [mon, tue, wed, thu, fri]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements.txt
+      - run: python -m unittest discover -s tests -v
+      - run: playwright install --with-deps chromium
+      - run: python deep_collector.py --audit --day ${{ matrix.day }} --browser --report audit.json
+      # Exit 2 means partial coverage, which is reported honestly rather than hidden.
+      - run: python deep_collector.py --day ${{ matrix.day }} --browser --max-details 40 --report deep-report.json || test $? -eq 2
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: weekday-audit-${{ matrix.day }}
+          path: |
+            audit.json
+            deep-report.json
+          if-no-files-found: warn
+  db-integration:
+    # Explicit one-shot marker on development branch; no synthetic DB data.
+    if: github.event_name == 'push' && contains(github.event.head_commit.message, '[deep-db-smoke]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+      SPREADSHEET_ID: ${{ secrets.SPREADSHEET_ID }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements.txt
+      - run: python -m unittest discover -s tests -v
+      - run: playwright install --with-deps chromium
+      # Job DB only; coverage and history sheets are not updated.
+      - run: python db_smoke.py 스마일게이트
+  collect:
+    if: github.event_name != 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+      SPREADSHEET_ID: ${{ secrets.SPREADSHEET_ID }}
+      ENABLE_DEEP_WRITES: ${{ vars.ENABLE_DEEP_WRITES }}
+      REQUESTED_DAY: ${{ inputs.day }}
+      REQUESTED_SOURCE: ${{ inputs.source }}
+      MANUAL_WRITE: ${{ inputs.write }}
+      EVENT_NAME: ${{ github.event_name }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements.txt
+      - run: python -m unittest discover -s tests -v
+      - run: playwright install --with-deps chromium
+      - name: Discover and persist by source
+        shell: bash
+        run: |
+          args=(--browser --report deep-report.json)
+          if [[ -n "$REQUESTED_DAY" ]]; then args+=(--day "$REQUESTED_DAY"); fi
+          if [[ -n "$REQUESTED_SOURCE" ]]; then args+=(--source "$REQUESTED_SOURCE"); fi
+          if [[ "$EVENT_NAME" == "workflow_dispatch" && "$MANUAL_WRITE" == "true" ]] || [[ "$EVENT_NAME" == "schedule" && "$ENABLE_DEEP_WRITES" == "true" ]]; then
+            args+=(--write)
+          fi
+          python deep_collector.py "${args[@]}"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: weekday-deep-report
+          path: deep-report.json
+          if-no-files-found: warn
