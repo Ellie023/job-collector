@@ -166,25 +166,39 @@ def _scoped_numbers(row):
             return {(host, number)}
     return set()
 
-def _deadline_day(value):
-    """The DB stores KST Sheets serials, but legacy text dates also occur."""
+def _deadline_parts(value):
+    """Return (KST date, local timestamp if known); Sheets serials retain time."""
     try:
         if isinstance(value, (int, float)) and not isinstance(value, bool):
-            return dt.date(1899, 12, 30) + dt.timedelta(days=value) if value > 0 else None
-        if isinstance(value, dt.datetime):
-            return value.astimezone(KST).date() if value.tzinfo else value.date()
-        if isinstance(value, dt.date):
-            return value
-        text = str(value or "").strip()
-        if not text:
-            return None
-        match = re.fullmatch(r"(20\d{2})[.년/-]\s*(\d{1,2})[.월/-]\s*(\d{1,2})일?\.?", text)
-        if match:
-            return dt.date(*map(int, match.groups()))
-        timestamp = dt.datetime.fromisoformat(text.replace("Z", "+00:00"))
-        return timestamp.astimezone(KST).date() if timestamp.tzinfo else timestamp.date()
+            if not value > 0:
+                return None, None
+            timestamp = dt.datetime(1899, 12, 30) + dt.timedelta(days=value)
+        elif isinstance(value, dt.datetime):
+            timestamp = value
+        elif isinstance(value, dt.date):
+            return value, None
+        else:
+            text = str(value or "").strip()
+            if not text:
+                return None, None
+            match = re.fullmatch(r"(20\d{2})[.년/-]\s*(\d{1,2})[.월/-]\s*(\d{1,2})일?\.?", text)
+            if match:
+                return dt.date(*map(int, match.groups())), None
+            timestamp = dt.datetime.fromisoformat(text.replace("Z", "+00:00"))
+        timestamp = timestamp.astimezone(KST).replace(tzinfo=None) if timestamp.tzinfo else timestamp
+        return timestamp.date(), timestamp
     except (ValueError, TypeError, OverflowError):
-        return None
+        return None, None
+
+def _deadlines_conflict(a, b):
+    day_a, time_a = _deadline_parts(a)
+    day_b, time_b = _deadline_parts(b)
+    if not day_a or not day_b or day_a == day_b:
+        return False
+    # 23:59 and the following midnight (24:00) can describe the same deadline.
+    # Allow a microsecond for floating-point Sheets serial conversion.
+    return not (time_a is not None and time_b is not None
+                and abs(time_a-time_b) <= dt.timedelta(minutes=1, microseconds=1))
 
 # Compare confirmed administrative areas, not the granularity or spelling of an
 # individual address. A broader area is compatible with any location inside it.
@@ -210,16 +224,20 @@ REGIONS = {
 REGION_NAMES = {alias: region for region, aliases in REGIONS.items() for alias in aliases}
 REGION_PATTERN = "|".join(map(re.escape, sorted(REGION_NAMES, key=len, reverse=True)))
 REGION_PREFIX = re.compile(r"^(?:"+REGION_PATTERN+r")")
-LOCATION_SEPARATOR = re.compile(r"[;|/\n]|,(?=\s*(?:"+REGION_PATTERN+r"))")
+LOCATION_SEPARATOR = re.compile(r"([,;|/\n])")
 LOCALITY_PREFIX = re.compile(r"^([가-힣]+?[시군구])(?=\s|[,]|$)")
+OPEN_LOCATION_LIST = re.compile(r"(?:^|[\s,]|(?<=[시군구]))외(?=$|[\s\d,.;/|()])")
 
 def _locations(value):
     """A list of (region, city, district) tuples; unconfirmed text proves nothing."""
     text = re.sub(r"\b(?:republic of korea|south korea|korea|kor|kr)\b|대한민국", "",
                   str(value or "").casefold()).strip(" ,")
+    if OPEN_LOCATION_LIST.search(text):
+        return []  # Unlisted additional locations could overlap the other row.
     result = []
-    for part in LOCATION_SEPARATOR.split(text):
-        part = part.strip(" ,")
+    parts = LOCATION_SEPARATOR.split(text)
+    for i in range(0, len(parts), 2):
+        part = parts[i].strip(" ,")
         if not part:
             continue
         match = REGION_PREFIX.match(part)
@@ -237,6 +255,12 @@ def _locations(value):
             match = LOCALITY_PREFIX.match(part)
         if match and match[1].endswith(("구", "군")):
             district = match[1]
+        # A comma-separated district/city may omit its shared parent area:
+        # "서울 영등포구, 구로구", "경기 성남시 분당구, 수정구".
+        if not region and (city or district) and result and i and parts[i-1] == ",":
+            region, previous_city, _ = result[-1]
+            if district and not city:
+                city = previous_city
         if not (region or city or district):
             # If any listed location is unclear, we cannot prove the lists disjoint.
             return []
@@ -252,8 +276,8 @@ def _locations_conflict(a, b):
     )
 
 def _details_conflict(old, new):
-    a, b = (_deadline_day(row[8]) if len(row) > 8 else None for row in (old, new))
-    return bool(a and b and a != b) or _locations_conflict(_get(old, 12), _get(new, 12))
+    a, b = (row[8] if len(row) > 8 else None for row in (old, new))
+    return _deadlines_conflict(a, b) or _locations_conflict(_get(old, 12), _get(new, 12))
 
 def ended(row, today=None):
     if _get(row, 9).strip() in ENDED:
@@ -281,8 +305,13 @@ def classify(old, new, *, bulk=False, extra=lambda row: set(), today=None):
         return "duplicate"
     if not title:
         return ""
-    renumbered = {k for k, _ in mine | mine_c} & {k for k, _ in theirs | theirs_c}
-    return "review" if renumbered or ended(old, today) or _details_conflict(old, new) else "duplicate"
+    mine_sources = {k for k, _ in mine | mine_c}
+    their_sources = {k for k, _ in theirs | theirs_c}
+    renumbered = mine_sources & their_sources
+    # Details alone cannot prove a repost for legacy rows with no identified
+    # posting source, e.g. when the official deadline was corrected later.
+    conflicting = bool(mine_sources and their_sources) and _details_conflict(old, new)
+    return "review" if renumbered or ended(old, today) or conflicting else "duplicate"
 
 def verdict(rows, new, **options):
     kinds = {classify(old, new, **options) for old in rows}

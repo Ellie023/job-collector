@@ -103,6 +103,23 @@ class Classify(unittest.TestCase):
                 self.assertEqual(self.kinds(old, new), "review")
                 self.assertEqual(self.kinds(new, old), "review")
 
+    def test_details_conflict_requires_both_sources(self):
+        for number in ("", "미확인", "12345"):
+            with self.subTest(number=number):
+                old = row("legacy", number=number, location="서울",
+                          end=serial(TODAY))
+                new = row("official", number="30005851", location="부산",
+                          url="https://recruit.example.com/view?annoId=30005851",
+                          end=serial(TODAY+dt.timedelta(days=1), 18))
+                self.assertEqual(self.kinds(old, new), "duplicate")
+                self.assertEqual(self.kinds(new, old), "duplicate")
+
+    def test_source_confirmed_by_url_even_without_number(self):
+        old = row("legacy", location="서울", source="https://www.saramin.co.kr/jobs/view?rec_idx=12345")
+        new = wanted("12345", location="부산")
+        self.assertEqual(self.kinds(old, new), "review")
+        self.assertEqual(self.kinds(new, old), "review")
+
     def test_cross_board_compatible_or_unknown_location(self):
         for a, b in (("서울", "서울 강남구"), ("서울특별시 강남구", "서울 강남구"),
                      ("Seoul, Korea", "서울 강남구"), ("경기도 성남시", "경기 성남시 분당구"),
@@ -110,6 +127,32 @@ class Classify(unittest.TestCase):
                      ("", "서울"), ("지역무관", "서울")):
             with self.subTest(a=a, b=b):
                 self.assertEqual(self.kinds(saramin("12345", location=a), wanted("12345", location=b)), "duplicate")
+
+    def test_comma_separated_districts_inherit_region_and_city(self):
+        for a, b, expected in (
+            ("서울 영등포구, 구로구, 양천구", "서울 구로구", "duplicate"),
+            ("서울 영등포구, 구로구, 양천구", "서울 양천구", "duplicate"),
+            ("서울 영등포구, 구로구, 양천구", "서울 강남구", "review"),
+            ("서울 영등포구, 구로구, 양천구", "부산 영도구", "review"),
+            ("경기 성남시 분당구, 수정구", "경기도 성남시 수정구", "duplicate"),
+            ("경기 성남시 분당구, 수정구", "경기 수원시 영통구", "review"),
+            ("서울 강남구, 부산 해운대구, 수영구", "부산 수영구", "duplicate"),
+            ("서울 강남구, 부산 해운대구, 수영구", "서울 수영구", "review"),
+        ):
+            with self.subTest(a=a, b=b):
+                old, new = saramin("12345", location=a), wanted("12345", location=b)
+                self.assertEqual(self.kinds(old, new), expected)
+                self.assertEqual(self.kinds(new, old), expected)
+
+    def test_open_ended_location_list_cannot_prove_conflict(self):
+        for a, b in (("서울 강남구 외", "서울 구로구"),
+                     ("서울 강남구 외", "부산 해운대구"),
+                     ("서울 강남구 외 2곳", "경기 성남시"),
+                     ("서울 강남구, 기타 지역 외", "서울 송파구")):
+            with self.subTest(a=a, b=b):
+                old, new = saramin("12345", location=a), wanted("12345", location=b)
+                self.assertEqual(self.kinds(old, new), "duplicate")
+                self.assertEqual(self.kinds(new, old), "duplicate")
 
     def test_cross_board_deadline_day_conflict(self):
         day = dt.date(2026, 12, 30)
@@ -125,6 +168,22 @@ class Classify(unittest.TestCase):
         for other in (serial(day), serial(day, 23), "2026-12-30", "2026-12-29T15:30:00Z"):
             with self.subTest(other=other):
                 self.assertEqual(self.kinds(saramin("12345", end=serial(day, 9)), wanted("12345", end=other)), "duplicate")
+
+    def test_midnight_deadline_tolerance(self):
+        day = dt.date(2026, 12, 30)
+        next_day = day+dt.timedelta(days=1)
+        for a, b, expected in (
+            (serial(day, 23+59/60), serial(next_day), "duplicate"),
+            ("2026-12-30T23:59:00+09:00", "2026-12-30T15:00:00Z", "duplicate"),
+            (dt.datetime(2026, 12, 30, 23, 59, 59), dt.datetime(2026, 12, 31, 0, 0, 59), "duplicate"),
+            (serial(day, 23+58/60), serial(next_day), "review"),
+            ("2026-12-30T23:58:59", "2026-12-31T00:00:00", "review"),
+            ("2026-12-30T23:59:00", "2026-12-31", "review"),
+        ):
+            with self.subTest(a=a, b=b):
+                old, new = saramin("12345", end=a), wanted("12345", end=b)
+                self.assertEqual(self.kinds(old, new), expected)
+                self.assertEqual(self.kinds(new, old), expected)
 
     def test_unknown_deadlines_do_not_conflict(self):
         for unknown in ("", "수시", "미공개", "미확인", None):
