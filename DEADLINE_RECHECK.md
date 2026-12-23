@@ -41,3 +41,27 @@ deadline must match. Confirmed auxiliary dates and differences are counted; in
 write mode they are appended to history, not applied to official date or status.
 A date-only repeat does not erase an existing precise time. Contradictory official
 date/status evidence is flagged without changing either field.
+
+## Browser and real integration verification
+
+Run `python deadline_recheck.py --browser` after `playwright install chromium`.
+Rendering is attempted only after the initial HTTP request succeeds and evidence
+or list links are missing. Access denial is not bypassed. Existing auxiliary detail
+IDs are compared using the board's posting ID (not tracking parameters); supported
+label-only adapters for JobKorea, Saramin and Wanted may flag candidates for review
+but cannot write incomplete JD/eligibility as verified. Other boards still require
+structured detail or an exact known row with a labelled full-year date.
+
+`python deadline_recheck.py --integration-test` creates a random temporary
+worksheet, appends a synthetic row, verifies an actual sparse update and preserved
+formula/application state, and deletes only that exact temporary sheet ID/title.
+This does not alter the existing DB/coverage/history. The feature branch CI runs
+this diagnostic on push before the independent live read-only audit.
+
+Non-core official sources are individually allowlisted in
+`deadline_official_sources.json`. SAP's official jobs domain and Kitronyx's
+official recruiting guide were checked; the latter only links a job board and is
+not a direct official posting. Unknown employer domains and ambiguous dates remain
+unverified. No exhaustive search claim: date-based search across all platforms
+requires an authorized search API subscription (optional BRAVE_SEARCH_API_KEY).
+Never paste a key in a public PR or workflow log.
