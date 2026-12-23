@@ -1,0 +1,64 @@
+name: Public training and work experience collection (pilot)
+on:
+  pull_request:
+    paths:
+      - 'training/**'
+      - '.github/workflows/training-collection.yml'
+  workflow_dispatch:
+    inputs:
+      source:
+        description: 'Optional source ID from training/sources.json'
+        type: string
+        default: ''
+  schedule:
+    - cron: '40 0 * * *' # 09:40 KST; only after merge to default branch
+permissions:
+  contents: read
+concurrency:
+  group: training-collector-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m unittest training.test_collector training.test_periods -v
+  collect:
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [bootcamp, semiconductor, experience]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install 'playwright>=1.50,<2'
+      - run: playwright install --with-deps chromium
+      - name: Collect public evidence
+        env:
+          GROUP: ${{ matrix.group }}
+          SOURCE: ${{ inputs.source }}
+        run: |
+          args=(--group "$GROUP" --browser --report "reports/$GROUP.json")
+          if [[ -n "$SOURCE" ]]; then
+            if ! python -c 'import json,os; s=json.load(open("training/sources.json")); raise SystemExit(not any(x["id"]==os.environ["SOURCE"] and x["kind"]==os.environ["GROUP"] for x in s))'; then
+              echo "Source does not belong to this group; skipping."
+              exit 0
+            fi
+            args+=(--source "$SOURCE")
+          fi
+          python -m training.collector "${args[@]}"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: training-${{ matrix.group }}-report
+          path: reports/${{ matrix.group }}.json
+          if-no-files-found: warn
+          retention-days: 7
