@@ -62,6 +62,38 @@ class AuditTests(unittest.TestCase):
         self.assertNotIn("I",proposed(row,{"validThrough":"2026-12-23"},NOW))
         changes=proposed(row,{"validThrough":"2026-12-23T10:00:00+09:00","jobStatus":"open"},NOW)
         self.assertNotIn("I",changes); self.assertNotIn("J",changes)
+    def test_rendered_heading_and_platform_identity(self):
+        p=AuditHTML()
+        p.feed("<h1>채용</h1><h2>소프트웨어 신입 개발자 모집</h2><p>카이트로닉스</p><dt>마감일</dt><dd>2026.12.25(금)</dd>")
+        row=pad(["id","카이트로닉스","123","소프트웨어 신입 개발자"])
+        self.assertEqual(auxiliary_deadline(p,"https://www.jobkorea.co.kr/Recruit/GI_Read/123",row)[0],46381)
+        self.assertEqual(platform_identity("사람인","https://m.saramin.co.kr/job-search/view?rec_idx=123&ref=x"),
+                         platform_identity("사람인","https://www.saramin.co.kr/zf_user/jobs/relay/view?rec_idx=123"))
+        self.assertNotEqual(platform_identity("잡코리아","https://www.jobkorea.co.kr/Recruit/GI_Read/123"),
+                            platform_identity("잡코리아","https://www.jobkorea.co.kr/Recruit/GI_Read/124"))
+    def test_board_label_adapter(self):
+        p=AuditHTML()
+        p.feed("<title>카이트로닉스 채용 - 소프트웨어 신입 개발자 모집 | 잡코리아</title><h2>소프트웨어 신입 개발자 모집</h2><p>카이트로닉스</p><dt>마감일</dt><dd>2026.12.25(금)</dd><dt>경력</dt><dd>신입</dd><dt>고용형태</dt><dd>정규직</dd><dt>근무지주소</dt><dd>서울 금천구</dd>")
+        job=board_detail(p,"잡코리아","https://www.jobkorea.co.kr/Recruit/GI_Read/123")
+        self.assertEqual(job["hiringOrganization"]["name"],"카이트로닉스")
+        self.assertTrue(job["labelOnly"])
+        self.assertEqual(job["validThrough"],"2026-12-25")
+    def test_official_label_only_date_and_status(self):
+        p=AuditHTML();p.feed("<h2>Backend Intern</h2><p>Example Corp</p><dt>마감일</dt><dd>2026.12.25</dd><dt>접수 상태</dt><dd>접수 중</dd>")
+        row=pad(["id","Example Corp","1","Backend Intern"])
+        job=official_detail(p,"https://example.org/job/1",row,{"company":"Example Corp"})
+        self.assertEqual(evidence(job,NOW,True)[1],"접수 중")
+        self.assertIsNone(evidence(job,NOW,False)[1])
+        self.assertIsNone(official_detail(p,"https://example.org/job/1",row,{"company":"Different Corp"}))
+    def test_no_browser_after_http_denial(self):
+        class Browser:
+            enabled=True
+            def render(self,*a): self.fail=True;raise AssertionError("must not render denied page")
+        b=Browser()
+        def denied(url,hosts): raise urllib.error.HTTPError(url,403,"denied",{},None)
+        src={"company":"test","url":"https://example.org/list","detail":"/job/"}
+        source_search(src,NOW,True,fetch=denied,browser=b)
+        self.assertFalse(hasattr(b,"fail"))
     def test_unsafe_redirect(self):
         self.assertFalse(authorized("https://example.org.evil.net/job",{"example.org"}))
         self.assertFalse(authorized("http://example.org/job",{"example.org"}))
