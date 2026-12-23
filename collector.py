@@ -254,6 +254,14 @@ def collect(src, args, sheet):
         except Exception as exc: raise RuntimeError("DB 이력 저장 오류: "+db_error(exc)) from None
     return result
 
+def public_result(result):
+    """Counts and status only: this repository's Actions logs and artifacts are public."""
+    out={k:v for k,v in result.items() if k not in ("candidates","review")}
+    out["reason"]=re.sub(r"https?://\S+","[url]",str(out.get("reason","")))
+    reasons={}
+    for x in result.get("review",[]): reasons[x["reason"]]=reasons.get(x["reason"],0)+1
+    return {**out,"review_reasons":reasons}
+
 def main():
     ap=argparse.ArgumentParser()
     ap.add_argument("--source",action="append",help="exact company name, repeatable")
@@ -261,7 +269,9 @@ def main():
     ap.add_argument("--browser",action="store_true")
     ap.add_argument("--max-pages",type=int,default=5)
     ap.add_argument("--report",default="report.json")
+    ap.add_argument("--show-candidates",action="store_true",help="include job details in the report; local use only")
     a=ap.parse_args()
+    if a.show_candidates and os.getenv("GITHUB_ACTIONS"): ap.error("--show-candidates is not allowed in public Actions")
     sources=json.loads((ROOT/"sources.json").read_text())
     if a.source:
         sources=[s for s in sources if s["company"] in a.source]
@@ -276,7 +286,7 @@ def main():
         try: r=collect(src,a,sheet)
         except Exception as e:
             r={"company":src["company"],"status":"실행 오류","reason":str(e)[:500]}; failed=True
-        results.append(r); Path(a.report).write_text(json.dumps(results,ensure_ascii=False,indent=2),encoding="utf-8")
+        results.append(r); Path(a.report).write_text(json.dumps(results if a.show_candidates else [public_result(x) for x in results],ensure_ascii=False,indent=2),encoding="utf-8")
         print(r["company"],r["status"],"found",r.get("found","미확인"),"saved",r.get("saved","미확인"),flush=True)
         if r["status"] != "검색 성공": failed=True
     return 2 if failed else 0
