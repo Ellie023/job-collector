@@ -1,0 +1,107 @@
+import unittest
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+import collector as c
+import deadline_sources as ds
+
+ARGS = SimpleNamespace(browser=False, max_pages=1)
+BODY = "담당업무 서버 개발과 운영 " * 30
+
+def html(text):
+    page = c.HTML(); page.feed(text); return page
+
+def source(name):
+    return {"company": name, "url": "https://example.com/jobs", "detail": r"/jobs/\d+"}
+
+def job(n=1, title="백엔드 개발자", company="토스", **kw):
+    return ds.posting(n, title, f"https://toss.im/career/job-detail?gh_jid={n}", company, None, **{"career": "신입", "kind": "정규직", "place": "서울", **kw})
+
+class CoreListing(unittest.TestCase):
+    def run_source(self, jobs, complete=True, error="", detail=None, sheet=None, company="토스", args=ARGS, render=c.render):
+        page = lambda url: html(detail if detail is not None else f"<h1>백엔드 개발자</h1><p>{BODY}</p>")
+        with patch.object(c, "load_listing", return_value=(jobs, complete, error)), patch.object(c, "fetch", side_effect=page), \
+             patch.object(c.time, "sleep"), patch.object(c, "render", render):
+            return c.collect(source(company), args, sheet)
+
+    def test_career_field_supplies_the_junior_evidence(self):
+        r = self.run_source([job()])
+        self.assertEqual((r["status"], r["detail_links"], r["found"]), ("검색 성공", 1, 1))
+        row = r["candidates"][0]
+        self.assertEqual((row[2], row[3], row[10], row[12]), ("1", "백엔드 개발자", "정규직", "서울"))
+        self.assertIn("서버 개발과 운영", row[13])
+
+    def test_experienced_closed_and_foreign_jobs_are_not_candidates(self):
+        r = self.run_source([job(1, career="경력", entry=False), job(2, status="closed"), job(3, korea=False)])
+        self.assertEqual((r["detail_links"], r["found"]), (3, 0))
+
+    def test_unknown_career_goes_to_review(self):
+        r = self.run_source([job(career="")])
+        self.assertEqual((r["found"], len(r["review"])), (0, 1))
+
+    def test_company_name_does_not_make_a_job_technical(self):
+        self.assertEqual(self.run_source([job(title="마케팅 담당", company="네이버클라우드")], company="네이버클라우드")["found"], 0)
+
+    def test_affiliate_check_accepts_a_page_without_the_company_name(self):
+        for name in ("네이버", "네이버클라우드"):
+            self.assertEqual(self.run_source([job(company=name)], company=name)["found"], 1)
+
+    def test_unread_detail_is_held_not_saved(self):
+        sheet = Mock()
+        r = self.run_source([job()], detail="<title>백엔드 개발자</title><div id=root></div>", sheet=sheet)
+        sheet.save.assert_not_called(); sheet.hold.assert_called_once()
+        self.assertEqual((r["status"], r["found"]), ("부분 확인", 0))
+
+    def test_shell_page_is_rendered_in_browser_mode(self):
+        r = self.run_source([job()], detail="<div id=root></div>", args=SimpleNamespace(browser=True, max_pages=1),
+                            render=lambda url: html(f"<h1>백엔드 개발자</h1><p>{BODY}</p>"))
+        self.assertEqual((r["status"], r["found"]), ("검색 성공", 1))
+
+    def test_graduation_limit_still_applies(self):
+        r = self.run_source([job()], detail=f"<h1>백엔드 개발자</h1><p>{BODY}</p><p>지원자격: 2026년 8월 졸업예정자</p>")
+        self.assertEqual(r["found"], 0)
+
+    def test_nontechnical_assistant_is_counted_not_stored(self):
+        title = "토스쇼핑 셀러 정책 검토 지원 어시스턴트"
+        for detail in (f"<h1>{title}</h1><p>{BODY}</p>", "<div id=root></div>"):
+            sheet = Mock()
+            r = self.run_source([job(title=title, career="", kind="단기계약직")], detail=detail, sheet=sheet)
+            self.assertEqual((r["status"], r["found"], r["nontech"]), ("검색 성공", 0, 1))
+            self.assertIn("비기술 제외 1건", r["reason"])
+            sheet.save.assert_not_called(); sheet.hold.assert_not_called()
+
+    def test_technical_assistant_is_kept(self):
+        r = self.run_source([job(title="백엔드 개발자 어시스턴트", career="", kind="계약직")], detail=f"<h1>백엔드 개발자 어시스턴트</h1><p>{BODY}</p>")
+        self.assertEqual((r["found"], r["nontech"]), (1, 0))
+
+    def test_nontechnical_rule_covers_html_sources(self):
+        listing = html('<a href="/jobs/1">운영지원 어시스턴트</a>')
+        with patch.object(c, "fetch", side_effect=[listing, html("<h1>운영지원 어시스턴트</h1>")]), patch.object(c.time, "sleep"):
+            r = c.collect(source("가비아"), ARGS, None)
+        self.assertEqual((r["found"], r["nontech"]), (0, 1))
+
+    def test_statuses(self):
+        self.assertEqual(self.run_source([], True)["status"], "검색 성공")
+        self.assertEqual(self.run_source([job()], False)["status"], "부분 확인")
+        self.assertEqual(self.run_source([], False)["status"], "접근 실패")
+
+    def test_api_failure_falls_back_to_html(self):
+        r = self.run_source([], False, "목록 API HTTP 500", detail='<a href="/jobs/1">백엔드 개발자 신입</a>')
+        self.assertEqual((r["status"], r["detail_links"]), ("부분 확인", 1))
+        self.assertIn("HTTP 500", r["reason"])
+
+    def test_no_html_links_is_access_failure(self):
+        sheet = Mock(); r = self.run_source([], detail="<p>loading</p>", company="가비아", sheet=sheet)
+        self.assertEqual(r["status"], "접근 실패")
+        self.assertEqual(sheet.record.call_args[0][1:3], ("접근 실패", "미확인"))
+
+    def test_loader_errors_never_carry_the_url(self):
+        with patch.object(c, "fetch_json", side_effect=OSError("https://secret.example")):
+            self.assertEqual(c.load_listing("토스"), ([], False, "목록 API OSError"))
+
+    def test_sources_have_adapters(self):
+        self.assertLessEqual(c.API_SOURCES, set(ds.LISTINGS))
+
+    def test_korean_path_is_encoded(self):
+        self.assertEqual(c.ascii_url("https://a.kr/쿠팡/?x=1%20"), "https://a.kr/%EC%BF%A0%ED%8C%A1/?x=1%20")
+
+if __name__ == "__main__": unittest.main()
