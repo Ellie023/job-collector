@@ -65,6 +65,9 @@ class CollectorTests(unittest.TestCase):
             "url_roles":{url:"identity_only"}},lambda u:"<p>반도체 교육 모집 2027.1.15</p>")
         self.assertEqual(r["primary_status"],"unverified")
         self.assertEqual(r["fallback_evidence"],0)
+    def test_ksti_detail_links(self):
+        _,links=extract('<a href="/info">교육과정</a><a href="/bbs/board.php?bo_table=reqclass&amp;mode=view&amp;rm_ix=397">자세히보기</a>',"https://ksti.co.kr/bbs/board.php?bo_table=reqclass")
+        self.assertIn("rm_ix=397",links[0])
     def test_source_groups(self):
         import json
         from training.collector import SOURCES
