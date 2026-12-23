@@ -5,7 +5,7 @@ from pathlib import Path
 from urllib.parse import urlsplit, urljoin, parse_qs, urlencode
 from urllib.request import Request, urlopen
 from urllib.error import HTTPError
-from collector import Parser, HTML, Sheet, HEAD, DB, COVER, HISTORY, TECH, JUNIOR, FRONT, norm, structured, now, stamp, deadline_serial, db_error as core_db_error, browser_links
+from collector import HTML, Sheet, HEAD, DB, COVER, HISTORY, TECH, JUNIOR, FRONT, norm, structured, now, stamp, deadline_serial, db_error as core_db_error, browser_links
 import eligibility
 import job_identity
 from platform_sources import sources, TECH_WORDS
@@ -565,7 +565,7 @@ def run_source(src,args,sheet,result,checkpoint,recovery,seen=None):
 
 HARD_FAILURES={"실행 오류","저장 미완료","기록 미완료","최종 재조회 불일치","최종 재조회 오류"}
 def main():
-    p=Parser()
+    p=argparse.ArgumentParser()
     p.add_argument("--source",action="append")
     p.add_argument("--write",action="store_true")
     p.add_argument("--browser",action="store_true")

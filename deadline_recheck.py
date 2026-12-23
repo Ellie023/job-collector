@@ -14,7 +14,7 @@ import urllib.request as req
 import time
 from collections import Counter
 from pathlib import Path
-from collector import (Parser, DB, COVER, HISTORY, HEAD, KST, HTML, ROOT, Sheet, TECH,
+from collector import (DB, COVER, HISTORY, HEAD, KST, HTML, ROOT, Sheet, TECH,
                        FRONT, norm, structured, db_error)
 import eligibility
 import job_identity
@@ -560,9 +560,9 @@ def board_detail(page,source,url):
 def title_key(value):
     return normalized_title(re.sub(r"^\s*\[[^\]]*\]","",str(value or "")))
 
-def known(rows,new,today=None):
+def known(rows,new):
     """'duplicate', 'review' (repost or another team) or ''."""
-    return job_identity.verdict(map(pad,rows),new,today=today)
+    return job_identity.verdict(map(pad,rows),new)
 
 def listed(job_list,row,hosts):
     """The row's posting in an official listing, by its stored number or URL.
@@ -776,7 +776,7 @@ def official_evidence(row,src,name,listings,browser):
     return job
 
 def verdict(stats):
-    """0 full; 2 partial; 3 write error, or rows were due but not one could be verified."""
+    """0 full; 2 partial; 3 rows were due but not one could be verified anywhere."""
     if stats["complete"]:
         return 0
     checked=stats["official_verified"]+stats["auxiliary_verified"]
@@ -864,7 +864,7 @@ def run(sheet,current,write=False,limit=8,browser=None,listings=None):
                 row=candidate(src,link,job,current,platform)
                 doubt=eligibility.check(job.get("title"),job.get("description"))[1] if row else ""
                 if doubt:
-                    if known(rows[1:],row,current.date())=="duplicate":
+                    if known(rows[1:],row)=="duplicate":
                         stats["duplicates"]+=1
                         continue
                     stats["eligibility_review"]+=1
@@ -879,13 +879,13 @@ def run(sheet,current,write=False,limit=8,browser=None,listings=None):
                     continue
                 stats["new_candidates"]+=1
                 if not write:
-                    kind=known(rows[1:],row,current.date())
+                    kind=known(rows[1:],row)
                     stats["duplicates"]+=kind=="duplicate"
                     stats["repost_review"]+=kind=="review"
                     continue
                 try:
                     latest=sheet.read(DB,"A:S")
-                    kind=known(latest[1:],row,current.date())
+                    kind=known(latest[1:],row)
                     stats["duplicates"]+=kind=="duplicate"
                     stats["repost_review"]+=kind=="review"
                     # save() repeats the check and records a repost for review.
@@ -941,7 +941,7 @@ def integration_test(sheet):
         print("isolated integration test: temporary sheet removed",flush=True)
 
 def main():
-    ap=Parser()
+    ap=argparse.ArgumentParser()
     ap.add_argument("--write",action="store_true",help="Explicitly enable sparse verified updates and candidate append")
     ap.add_argument("--limit",type=int,default=8)
     ap.add_argument("--browser",action="store_true")
@@ -960,7 +960,7 @@ def main():
         return verdict(stats)
     except Exception as exc:
         print("재점검 실패: "+db_error(exc),file=sys.stderr)
-        return 3
+        return 1
     finally:
         browser.close()
 if __name__=="__main__":

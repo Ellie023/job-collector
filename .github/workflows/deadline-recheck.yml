@@ -22,7 +22,6 @@ concurrency:
   # Push checks never write to the live DB, so they need not wait for the collectors.
   group: ${{ github.event_name == 'push' && 'deadline-recheck-check' || 'core-job-collector' }}
   cancel-in-progress: false
-  queue: max # Keep every waiting run; the default replaces the pending one.
 jobs:
   recheck:
     if: github.event_name != 'schedule' || vars.ENABLE_DEADLINE_RECHECK == 'true'
@@ -58,7 +57,7 @@ jobs:
           code=0
           python deadline_recheck.py "${args[@]}" | tee result.json || code=$?
           { echo '```json'; cat result.json; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
-          # 2 = partial coverage: visible warning. 3 = run/write error or nothing verified: fail.
+          # 2 = partial coverage: visible warning. 1 = fatal, 3 = nothing verified or write error: fail.
           if [[ "$code" == 2 ]]; then
             echo "::warning title=부분 완료::일부 공고 또는 출처를 확인하지 못했습니다. 실행 요약을 확인하세요."
           else

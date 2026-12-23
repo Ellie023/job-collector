@@ -13,7 +13,7 @@ import urllib.parse
 from collections import defaultdict
 from pathlib import Path
 
-from collector import (ROOT, Parser, exit_code, DB, COVER, HISTORY, HEAD, HTML, Sheet, canonical,
+from collector import (ROOT, DB, COVER, HISTORY, HEAD, HTML, Sheet, canonical,
                        deadline_serial, now, stamp, norm, structured, links,
                        db_error, CLOSED)
 import deep_adapters
@@ -544,7 +544,7 @@ def audit(sources,args):
     return 0
 
 def main():
-    ap=Parser(description=__doc__)
+    ap=argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--day",choices=[*DAYS,"weekend"],default=next((k for k,v in DAYS.items() if v==now().isoweekday()),"weekend"))
     ap.add_argument("--source",action="append",help="exact configured company or coverage group; overrides day")
     ap.add_argument("--write",action="store_true")
@@ -590,5 +590,5 @@ def main():
             for c in result.get("review",[]): print("SKIP "+json.dumps([result["company"],norm(c["title"])[:70],c["reason"]],ensure_ascii=False),flush=True)
     if not selected:
         Path(args.report).write_text("[]",encoding="utf-8")
-    return exit_code(reports)
+    return 3 if any(r.get("store_error") for r in reports) else 2 if any(r["status"]!="검색 성공" for r in reports) else 0
 if __name__=="__main__": sys.exit(main())

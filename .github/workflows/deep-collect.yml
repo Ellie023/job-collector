@@ -24,7 +24,6 @@ permissions:
 concurrency:
   group: core-job-collector
   cancel-in-progress: false
-  queue: max # Keep every waiting run; the default replaces the pending one.
 jobs:
   source-audit:
     # Read-only listing check of all sources from the runner's own network. No secrets.
@@ -101,14 +100,7 @@ jobs:
           if [[ "$EVENT_NAME" == "workflow_dispatch" && "$MANUAL_WRITE" == "true" ]] || [[ "$EVENT_NAME" == "schedule" && "$ENABLE_DEEP_WRITES" == "true" ]]; then
             args+=(--write)
           fi
-          code=0
-          python deep_collector.py "${args[@]}" || code=$?
-          # 2 = partial coverage: visible warning. Anything else non-zero is a real failure.
-          if [[ "$code" == 2 ]]; then
-            echo "::warning title=부분 완료::일부 출처를 전부 확인하지 못했습니다. 보고서를 확인하세요."
-            code=0
-          fi
-          exit "$code"
+          python deep_collector.py "${args[@]}"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

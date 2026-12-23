@@ -216,7 +216,7 @@ class PublicOutputTests(unittest.TestCase):
             os.environ.pop("GITHUB_ACTIONS", None); code, out, report = self.run_main("--show-candidates")
         self.assertIn("Zebra", out); self.assertIn("Zebra", report)
         code, out, report = self.run_main("--show-candidates", env={"GITHUB_ACTIONS": "true"})
-        self.assertEqual((code, report), (3, "")); self.assertNotIn("Zebra", out)
+        self.assertEqual((code, report), (2, "")); self.assertNotIn("Zebra", out)
 
 
 class SmokeTests(unittest.TestCase):

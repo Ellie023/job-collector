@@ -45,11 +45,6 @@ def deadline_serial(value):
         return (d-dt.datetime(1899,12,30)).total_seconds()/86400, "마감 시각 미공개" if len(s)==10 else "마감 시각 표기 확인"
     except ValueError: return "미공개", "원문 마감 파싱 실패"
 
-class Parser(argparse.ArgumentParser):
-    """Usage errors exit 3: argparse's default 2 means partial coverage here."""
-    def error(self,message):
-        self.print_usage(sys.stderr); self.exit(3,f"{self.prog}: error: {message}\n")
-
 class HTML(HTMLParser):
     def __init__(self):
         super().__init__(); self.links=[]; self.body=[]; self.skip=0; self.anchor=None; self.h=None; self.h1=[]; self.jsonld=[]; self.ld=None
@@ -237,7 +232,7 @@ def browser_links(src,max_pages):
             return out
 
 def collect(src, args, sheet):
-    errors=[]; found=0; details=0; saved=0; candidates=[]; review=[]; store_error=False
+    errors=[]; found=0; details=0; saved=0; candidates=[]; review=[]
     try: raw=fetch(src["url"]).links
     except Exception as e: raw=[]; errors.append("HTTP "+str(e)[:180])
     if args.browser:
@@ -256,25 +251,22 @@ def collect(src, args, sheet):
                 review.append({"url":url,"label":title,"reason":why})
                 if sheet and limit=="검토":
                     try: sheet.hold(row,why)
-                    except Exception as exc:
-                        store_error=True
-                        raise RuntimeError("DB 저장 오류/결과 불확실: "+db_error(exc)) from None
+                    except Exception as exc: raise RuntimeError("DB 저장 오류/결과 불확실: "+db_error(exc)) from None
             elif row:
                 found+=1; candidates.append(row)
                 if sheet:
                     try:
                         if sheet.save(row): saved+=1
                     except Exception as exc:
-                        store_error=True
                         raise RuntimeError("DB 저장 오류/결과 불확실: "+db_error(exc)) from None
             else: review.append({"url":url,"label":title,"reason":"상세 확인 후 필터/소속 불명"})
         except Exception as e:
             errors.append("detail "+url+" "+str(e)[:150]); review.append({"url":url,"label":title,"reason":"상세/저장 오류"})
-        if store_error: break
+        if errors and "DB 저장 오류" in errors[-1]: break
         time.sleep(.3)
     status="부분 확인" if items else "접근 실패" if errors else "부분 확인"
     reason=f"공식 상세 링크 {len(items)}개; 페이지/필터 전체범위 미검증; 잠정 후보 {found}건; "+ " | ".join(errors[:5])
-    result={"company":src["company"],"status":status,"detail_links":len(items),"found":found,"details":details,"saved":saved,"reason":reason,"store_error":store_error,"candidates":candidates,"review":review}
+    result={"company":src["company"],"status":status,"detail_links":len(items),"found":found,"details":details,"saved":saved,"reason":reason,"candidates":candidates,"review":review}
     if sheet:
         try: sheet.record(src["company"],status,found if items else "미확인",details,reason,saved)
         except Exception as exc: raise RuntimeError("DB 이력 저장 오류: "+db_error(exc)) from None
@@ -288,14 +280,8 @@ def public_result(result):
     for x in result.get("review",[]): reasons[x["reason"]]=reasons.get(x["reason"],0)+1
     return {**out,"review_reasons":reasons}
 
-def exit_code(results):
-    """0 full, 2 partial, 3 a DB/run error or not one source reachable."""
-    if any(r.get("store_error") or r["status"]=="실행 오류" for r in results): return 3
-    if results and all(r["status"]=="접근 실패" for r in results): return 3
-    return 0 if all(r["status"]=="검색 성공" for r in results) else 2
-
 def main():
-    ap=Parser()
+    ap=argparse.ArgumentParser()
     ap.add_argument("--source",action="append",help="exact company name, repeatable")
     ap.add_argument("--write",action="store_true")
     ap.add_argument("--browser",action="store_true")
@@ -311,13 +297,15 @@ def main():
     try: sheet=Sheet() if a.write else None
     except Exception as exc:
         print("DB 초기화 실패: "+db_error(exc),file=sys.stderr)
-        return 3
+        return 2
     results=[]
+    failed=False
     for src in sources:
         try: r=collect(src,a,sheet)
         except Exception as e:
-            r={"company":src["company"],"status":"실행 오류","reason":str(e)[:500]}
+            r={"company":src["company"],"status":"실행 오류","reason":str(e)[:500]}; failed=True
         results.append(r); Path(a.report).write_text(json.dumps(results if a.show_candidates else [public_result(x) for x in results],ensure_ascii=False,indent=2),encoding="utf-8")
         print(r["company"],r["status"],"found",r.get("found","미확인"),"saved",r.get("saved","미확인"),flush=True)
-    return exit_code(results)
+        if r["status"] != "검색 성공": failed=True
+    return 2 if failed else 0
 if __name__=="__main__": sys.exit(main())
