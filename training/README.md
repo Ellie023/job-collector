@@ -32,7 +32,7 @@ Browser flag requires Playwright and Chromium. Reports are not committed. Add `-
 
 ## Third pilot: deadline signals and run results
 
-- `training/periods.py` parses recruitment periods and marks each one `open`, `closes_today`, `upcoming`, `closed`, `needs_review` or `unknown`. Education, interview and announcement dates are not treated as recruitment. A date without a year is used only when its weekday identifies the year. A closed badge next to still-valid dates becomes `needs_review`. Signals are review hints: eligibility and the final deadline still need the original notice.
+- `training/periods.py` parses recruitment periods and marks each one `open`, `closes_today`, `upcoming`, `closed`, `needs_review` or `unknown`. Education, interview and announcement dates are not treated as recruitment. A date without a year is used only when its weekday identifies the year. A course card whose closed badge follows a still-valid period is `closed`; ambiguous badges, and live dates whose year was inferred from the weekday, become `needs_review` with a `reason`. Signals are review hints: eligibility and the final deadline still need the original notice.
 - `live_signals` lists everything not closed or unknown; `primary_gaps` covers official seed URLs and `followed_gaps` covers links discovered from them.
 - Pages with only undated text (menus, filter tags) are rendered in the browser. Password-protected pages are reported as `restricted` and never opened another way.
 - Microsoft now uses the public main page; `/ai` is password-protected. The youth portal adds its programme listing with a rolling 90-day start window. That listing URL has not been confirmed from an Actions runner, where the portal has returned HTTP 503.

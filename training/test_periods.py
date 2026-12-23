@@ -63,8 +63,31 @@ class PeriodTests(unittest.TestCase):
         self.assertEqual(states("모집마감 2026.12.24"), ["open"])
         self.assertEqual(states("접수 마감 시 개별 안내합니다"), [])
 
-    def test_closed_badge_contradicting_dates_needs_review(self):
+    def test_badge_before_dates_needs_review(self):
         self.assertEqual(states("모집 2026.12.01 ~ 2026.12.30", "클라우드 모집마감 모집 기간 안내: 2026.12.01 ~ 2026.12.30"), ["needs_review"])
+
+    def test_ksia_card_closed_before_deadline(self):
+        line = "모집기간 2026.12.21 ~ 2026.12.24"
+        card = "MOSCAP 제조 실습 모집기간 2026.12.21 ~ 2026.12.24 교육기간 2027.01.11 ~ 2027.01.22 신청현황 모집마감"
+        found = signals([line, card], NOW)
+        self.assertEqual([s["state"] for s in found], ["closed"])
+        self.assertEqual(found[0]["context"], [card])
+
+    def test_same_dates_one_course_still_open(self):
+        a = "과정 A 모집기간 2026.12.01 ~ 2026.12.30 신청현황 모집마감"
+        b = "과정 B 모집기간 2026.12.01 ~ 2026.12.30 신청현황 접수중"
+        found = signals(["모집기간 2026.12.01 ~ 2026.12.30", a, b], NOW)
+        self.assertEqual([s["state"] for s in found], ["needs_review"])
+        self.assertEqual(len(found[0]["context"]), 2)
+
+    def test_weekday_only_year_needs_review_when_live(self):
+        # 3/25 is a Thursday in both 2021 and 2027, so an old page can look upcoming.
+        self.assertEqual(states("신청서 접수 상반기: 3월 25일(목) ~ 4월 22일(목)"), ["needs_review"])
+
+    def test_headcount_or_distant_label_is_not_recruitment(self):
+        self.assertEqual(states("학교당 모집 인원: 4명 2027.01.18 ~ 2027.01.22"), [])
+        self.assertEqual(states("참여자를 모집하고 있으니 여러분의 많은 관심과 참여 부탁드립니다. 1. 예비 과정 2027.01.18 ~ 2027.01.29"), [])
+        self.assertEqual(states("신청서류 적격성 검토 2027.04.19 ~ 2027.05.19"), [])
 
     def test_headcount_and_invalid_dates(self):
         self.assertEqual(states("모집 2026년 10월 30명", "모집 2026.13.45까지"), [])

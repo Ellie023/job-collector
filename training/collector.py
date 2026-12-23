@@ -63,7 +63,7 @@ def scan(html, url):
             evidence.append(s)
     # Smaller, scoped evidence first; no whole-page status or inferred eligibility.
     evidence.sort(key=lambda s:(not bool(DATE.search(s)),len(s)))
-    evidence=evidence[:35]
+    evidence=evidence[:80]
     links=[]
     for href,label in p.links:
         u=urllib.parse.urljoin(url,href)
@@ -187,7 +187,7 @@ def summary(results):
         lines.append(f'| {r["source"]} | {r["primary_status"]} | {len(r["live_signals"])} | {r["closed_signals"]} | {gaps} |')
     lines+=["","### 검토할 모집 신호 (자격·마감은 원문 확인 필요)",""]
     live=[(r["source"],s) for r in results for s in r["live_signals"]]
-    lines+=[f'- **{src}** `{s["state"]}` {s["start"] or "?"} ~ {s["end"] or "?"}: {cell(s["text"][:120])} — {s["url"]}' for src,s in live] or ["없음 (미확인 URL이 있으면 모집이 없다는 뜻이 아님)"]
+    lines+=[f'- **{src}** `{s["state"]}` {s["start"] or "?"} ~ {s["end"] or "?"}: {cell((s["context"] or [s["text"]])[0][:160])}{" ("+s["reason"]+")" if s["reason"] else ""} — {s["url"]}' for src,s in live] or ["없음 (미확인 URL이 있으면 모집이 없다는 뜻이 아님)"]
     return "\n".join(lines)+"\n"
 
 def exit_code(results, strict=False):
