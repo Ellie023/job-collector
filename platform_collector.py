@@ -7,6 +7,7 @@ from urllib.request import Request, urlopen
 from urllib.error import HTTPError
 from collector import HTML, Sheet, HEAD, DB, COVER, HISTORY, TECH, JUNIOR, FRONT, norm, structured, now, stamp, deadline_serial, db_error as core_db_error, browser_links
 from platform_sources import sources, TECH_WORDS
+from platform_api import discover_api
 TASK="플랫폼 및 공공 IT 채용 수집"
 def db_error(exc):
     # Never expose request URLs, response bodies, or credentials.
@@ -116,7 +117,32 @@ def classify_detail(src,url,label,page):
     company=norm(str(org.get("name",""))) if isinstance(org,dict) else ""
     jd=norm(re.sub("<[^>]+>"," ",str(job.get("description") or "")))
     qual="";loc="";kind="";posted="";date=""
-    if key=="kead":
+    if key=="saramin":
+        # Mobile uses "title" rather than og:title; both are public posting metadata.
+        meta=page.meta.get("og:title") or page.meta.get("title","")
+        m=re.match(r"^\[([^\]]+)\]\s*(.*?)\s*(?:\(D[-+]\d+\)|\(상시채용\)|\(채용시마감\))?\s*-\s*사람인$",meta)
+        if m:
+            company=company or norm(m[1]);title=title or norm(m[2])
+        summary=pick_text(body,r"주요 채용 정보\s+",r"구직자 개인정보 보호|접수기간 및 문의처|기업정보",1400)
+        desc=page.meta.get("description","")
+        experience=pick_text(summary,r"경력\s+",r"학력|마감일|급여|지역",100)
+        education=pick_text(summary,r"학력\s+",r"마감일|급여|지역",100)
+        qual=norm(" ".join([experience,education]))
+        if not experience:
+            qual=norm(" ".join([pick_text(desc,r"경력\s*:\s*",r",",100),pick_text(desc,r"학력\s*:\s*",r",",100)]))
+        kind=pick_text(summary,r"근무형태\s+",r"경력|학력|마감일",90)
+        loc=pick_text(summary,r"지역\s+",r"근무일시|근무일수|직급/직책|자격요건|우대사항|급여|복리후생",150)
+        period=pick_text(body,r"접수기간 및 문의처\s+",r"접수방법|전형절차",500)
+        date=date_from(pick_text(period,r"마감일\s+",r"※|접수방법",75))
+        date=date or date_from(pick_text(desc,r"마감일\s*:\s*",r",",45))
+        if not date and re.search(r"마감일\s*(?:상시채용|채용시마감)",summary):date="수시"
+        # Disability must be stated in the posting itself, not inferred from search terms.
+        special=pick_text(summary,r"우대사항\s+",r"복리후생|상세요강|구직자 개인정보|\*하단에 명시된",450)
+        if special:qual=norm(qual+" "+special)
+        detail_qual=pick_text(summary,r"자격요건\s+(?:상세보기\s+더보기\s+)?(?:자격 요건\s+)?",r"우대사항|우대 사항|\*하단에 명시된",480)
+        if detail_qual:qual=norm(qual+" "+detail_qual)
+        jd=pick_text(summary,r"(?:주요업무|담당업무|주요 업무)\s+",r"자격요건|자격 요건|우대사항|우대 사항|\*하단에 명시된",700)
+    elif key=="kead":
         title=safe_role(title)
         company=pick_text(body,r"(?:사업체명|사업장명|기업명)\s*[:：]\s*",r"\s+(?:\d+\.|○|★|직무|채용)",90)
         jd=pick_text(body,r"(?:직무내용|담당업무|모집직무)\s*[:：]\s*",r"\s+(?:\d+\.\s*(?:채용인원|근무지|지원자격)|○\s*(?:근무|지원))",900)
@@ -176,7 +202,7 @@ def classify_detail(src,url,label,page):
         if re.search(r"경력\s*\d+\s*년\s*이상",want_meta):return None,"경력 필수"
         if not date and re.search(r"마감일\s+(?:상시채용|채용시마감)",body):date="수시"
         if not date:date=date_from(pick_text(body,r"마감일\s+",r"근무지역",70))
-    if not jd and key in ("saramin","jobkorea","jasoseol","company"):
+    if not jd and key in ("jobkorea","jasoseol","company"):
         jd=pick_text(body,r"(?:주요업무|담당업무|직무내용|모집 직무)\s+",r"지원자격|자격요건|우대사항|기업정보",850)
         qual=qual or pick_text(body,r"(?:자격요건|지원자격)\s+",r"우대사항|접수기간|기업정보",650)
         kind=kind or pick_text(body,r"(?:고용형태|근무형태)\s+",r"경력|급여|지원자격|근무시간",70)
@@ -290,20 +316,36 @@ def company_source(src,url):
     return None
 def discover(src,args):
     found={};errors=[];success=0; attempts=0
-    for listing in src["urls"][:args.max_queries]:
+    api=discover_api(src,args)
+    if api is not None:
+        raw,api_errors,api_attempts,api_success=api
+        for u,t in raw.items():
+            detail=canonical_detail(src,u)
+            if detail:found[detail]=t
+        errors.extend(api_errors);attempts+=api_attempts;success+=api_success
+    # Approved API and public HTML are independent; an API failure does not block the latter.
+    for listing in ([] if api is not None and not api[1] else src["urls"][:args.max_queries]):
         attempts+=1
         try:
             page,raw=fetch_page(listing)
             if src["key"]=="company":
                 items={urljoin(listing,u):t for u,t in page.links if t and company_source(src,urljoin(listing,u)) and DISABILITY.search(t)}
             else:items=collect_links(src,listing,page,raw)
-            if not items and args.browser and not src["key"]=="company":
+            if not items and args.browser and not src["key"]=="company" and not (src["key"]=="work24" and "검색 결과가 없습니다" in norm(" ".join(page.body))):
                 # Only render ordinary successful HTML, never retry explicit access blocks.
                 links=browser_links({"url":listing},args.max_pages)
                 for u,t in links:
                     detail=canonical_detail(src,u)
                     if detail and t:items.setdefault(detail,t)
             if items:success+=1;found.update(items)
+            elif src["key"]=="work24" and re.search(r"검색어\s*[^ ]+\s*에 대한 검색 결과가 없습니다",norm(" ".join(page.body))):
+                # Verify that requested keyword and disability filter are echoed by the actual search page.
+                q=parse_qs(urlsplit(listing).query)
+                def echoes(field):
+                    value=q.get(field,[""])[0]
+                    return bool(value and re.search(r'name=["\']'+re.escape(field)+r'["\'][^>]*value=["\']'+re.escape(value)+r'["\']',raw))
+                if echoes("keyword") and echoes("disableEmpHopeGbn"):success+=1
+                else:errors.append("검색 0건 응답이나 필터 적용 미확인")
             else:errors.append("목록 링크 미확보")
         except Exception as e:
             errors.append(db_error(e))
@@ -316,7 +358,7 @@ def discover(src,args):
             try:found.update(search_api(src,word))
             except Exception as e:
                 errors.append("검색 API "+db_error(e));break
-    elif not found:errors.append("허가된 대체 검색 API 미설정")
+    elif not found and not success:errors.append("허가된 대체 검색 API 미설정")
     # Prioritize titles with technical or disability signals, while retaining bounded other titles.
     return sorted(found.items(),key=lambda x:(not bool(TECH.search(x[1]) or TECH_EXTRA.search(x[1])),not bool(JUNIOR_EVIDENCE.search(x[1])))),errors,attempts,success
 def atomic_report(path,results):
@@ -325,7 +367,7 @@ def priority(row):
     d=row[8]
     return (0 if isinstance(d,(int,float)) else 1, d if isinstance(d,(int,float)) else 0, row[14]!="상")
 def run_source(src,args,sheet,result,checkpoint,recovery):
-    result.update(name=src["name"],status="부분 확인",found=0,details=0,saved=0,duplicates=0,errors=[],review=[],pending=[],verified=[],candidates=[],recovered=0)
+    result.update(name=src["name"],status="부분 확인",found=0,details=0,saved=0,duplicates=0,errors=[],review=[],pending=[],verified=[],candidates=[],recovered=0,write_enabled=sheet is not None)
     def persist(row, recovery=False):
         if sheet is None:return
         result["pending"].append(row)
@@ -355,6 +397,9 @@ def run_source(src,args,sheet,result,checkpoint,recovery):
             result["found"]+=1;result["candidates"].append(row);persist(row)
         except Exception as e:result["review"].append({"url":url,"reason":"상세 접근/파싱 오류 "+db_error(e)});result["errors"].append("상세 "+db_error(e))
         checkpoint()
+    # Checkpoint all pending rows before network work, including a later source timeout.
+    result["pending"].extend(recovery)
+    checkpoint()
     for old in recovery:
         # Preserve original date after actual fresh detail check; never treat recovery as new result.
         url=next(iter(re.findall(r"https?://[^\s;|<>]+",old[18])),None)
@@ -362,9 +407,10 @@ def run_source(src,args,sheet,result,checkpoint,recovery):
         if src["key"]!="company" and not canonical_detail(src,url):continue
         candidate=evaluate(url,old[3],True)
         if candidate:
+            result["pending"].remove(old)
             candidate[5]=old[5];persist(candidate,True)
         else:
-            result["pending"].append(old);checkpoint()
+            checkpoint()
     if args.detail_url:
         items=[(u,"") for u in args.detail_url if (company_source(src,u) if src["key"]=="company" else canonical_detail(src,u))]
         errs=[];attempts=0;success=0
@@ -376,13 +422,14 @@ def run_source(src,args,sheet,result,checkpoint,recovery):
         if sheet and any("DB 쓰기/재조회 오류" in x for x in result["errors"]):
             result["review"].append({"url":url,"reason":"이전 저장 불확실로 상세 미실행"});continue
         evaluate(url,label);time.sleep(.4)
-    if not items and errs:result["status"]="접근 실패" if success==0 else "부분 확인"
+    if not items and errs:
+        result["status"]="접근 실패" if any("HTTP" in e or "URLError" in e for e in errs) and success==0 else "목록 미확인"
     if result["pending"] and sheet:result["status"]="저장 미완료"
     reason=f"목록 {success}/{attempts}; 상세 링크 {len(items)}; 상한 {args.max_details}; 전체 필터/마감순 미검증; 신규 후보 {result['found']}; 복구 {result['recovered']}; "+" | ".join(result["errors"][:5])
     result["reason"]=reason
     if sheet:
         try:
-            sheet.record_platform(src["name"],result["status"],result["found"] if items else "미확인",result["details"],reason,result["saved"])
+            sheet.record_platform(src["name"],result["status"],result["found"] if items or success else "미확인",result["details"],reason,result["saved"])
             result["history_verified"]=True
         except Exception as e:result["history_verified"]=False;result["errors"].append("이력 쓰기/재조회 오류 "+db_error(e));result["status"]="기록 미완료"
     checkpoint()
