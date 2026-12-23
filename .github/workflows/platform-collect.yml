@@ -15,7 +15,7 @@ on:
         type: string
         default: ''
   schedule:
-    - cron: '30 21 * * *' # 06:30 KST; writes independently disabled by default
+    - cron: '30 21 * * *'
 permissions:
   contents: read
   actions: read
@@ -23,9 +23,35 @@ concurrency:
   group: core-job-collector
   cancel-in-progress: false
 jobs:
-  collect:
+  plan:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    outputs:
+      matrix: ${{ steps.sources.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: sources
+        env:
+          REQUESTED_SOURCE: ${{ inputs.source }}
+          DETAIL_URL: ${{ inputs.detail_url }}
+        run: |
+          python - <<'PY'
+          import json,os
+          from platform_sources import sources
+          requested=os.getenv("REQUESTED_SOURCE","")
+          if os.getenv("DETAIL_URL") and not requested:raise SystemExit("detail_url requires a source")
+          selected=[{"id":i,"name":s["name"]} for i,s in enumerate(sources()) if not requested or s["name"]==requested]
+          if not selected:raise SystemExit("unknown source")
+          with open(os.environ["GITHUB_OUTPUT"],"a") as f:f.write("matrix="+json.dumps({"include":selected},ensure_ascii=False)+"\n")
+          PY
+  collect:
+    needs: plan
+    strategy:
+      fail-fast: false
+      max-parallel: 1 # Prevent overlapping Sheets writes in this workflow.
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    name: Collect ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -34,44 +60,49 @@ jobs:
       - run: pip install -r requirements.txt
       - run: python -m unittest discover -s tests -v
       - run: playwright install --with-deps chromium
-      - name: Restore previous pending candidates (same workflow and branch)
-        if: github.event_name == 'schedule' || inputs.write
+      - name: Restore newest completed write report for this source
+        if: (github.event_name == 'schedule' && vars.PLATFORM_ENABLE_WRITES == 'true') || inputs.write
         env:
           GH_TOKEN: ${{ github.token }}
+          SOURCE_ID: ${{ matrix.id }}
         shell: bash
         run: |
           mkdir -p previous
           while read -r id; do
             [[ -z "$id" || "$id" == "$GITHUB_RUN_ID" ]] && continue
             rm -f previous/platform-report.json
-            if gh run download "$id" -n platform-collection-report -D previous 2>/dev/null; then
+            if gh run download "$id" -n "platform-source-$SOURCE_ID" -D previous 2>/dev/null &&
+              python -c 'import json; r=json.load(open("previous/platform-report.json")); assert any(x.get("write_enabled") is True for x in r)' ; then
               break
             fi
-          done < <(gh run list --workflow platform-collect.yml --branch "$GITHUB_REF_NAME" --limit 10 --json databaseId,status --jq '.[] | select(.status=="completed") | .databaseId')
-      - name: Collect and verify
+            rm -f previous/platform-report.json
+          done < <(gh run list --workflow platform-collect.yml --branch "$GITHUB_REF_NAME" --limit 30 --json databaseId,status --jq '.[] | select(.status=="completed") | .databaseId')
+      - name: Search and verify
         env:
           GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
           SPREADSHEET_ID: ${{ secrets.SPREADSHEET_ID }}
           BRAVE_SEARCH_API_KEY: ${{ secrets.BRAVE_SEARCH_API_KEY }}
+          SARAMIN_API_KEY: ${{ secrets.SARAMIN_API_KEY }}
+          WORK24_API_KEY: ${{ secrets.WORK24_API_KEY }}
           PLATFORM_ENABLE_WRITES: ${{ vars.PLATFORM_ENABLE_WRITES }}
-          REQUESTED_SOURCE: ${{ inputs.source }}
+          REQUESTED_SOURCE: ${{ matrix.name }}
           MANUAL_WRITE: ${{ inputs.write }}
           DETAIL_URL: ${{ inputs.detail_url }}
           EVENT_NAME: ${{ github.event_name }}
         shell: bash
         run: |
-          args=(--browser --max-queries 19 --max-details 25 --report platform-report.json)
-          [[ -n "$REQUESTED_SOURCE" ]] && args+=(--source "$REQUESTED_SOURCE")
+          args=(--source "$REQUESTED_SOURCE" --browser --max-queries 19 --max-details 25 --report platform-report.json)
           [[ -n "$DETAIL_URL" ]] && args+=(--detail-url "$DETAIL_URL")
           if [[ "$EVENT_NAME" == "workflow_dispatch" && "$MANUAL_WRITE" == "true" ]] || [[ "$EVENT_NAME" == "schedule" && "$PLATFORM_ENABLE_WRITES" == "true" ]]; then
             args+=(--write)
             [[ -f previous/platform-report.json ]] && args+=(--recover previous/platform-report.json)
           fi
-          python platform_collector.py "${args[@]}"
+          # Bounded per-source timeout leaves time to archive checkpoint before job timeout.
+          timeout 16m python platform_collector.py "${args[@]}"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: platform-collection-report
+          name: platform-source-${{ matrix.id }}
           path: platform-report.json
           if-no-files-found: warn
           retention-days: 14
