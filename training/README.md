@@ -22,3 +22,10 @@ python -m training.collector --source spta --report reports/spta.json
 python -m training.collector --group experience --browser --report reports/experience.json
 ```
 Browser flag requires Playwright and Chromium. Reports are not committed. Expected exit code 2 for bounded pilot.
+
+## Second pilot: source recovery and diagnostic detail
+
+- SSAFY adds the official application/intro pages; KB adds an operator course and Seoul youth-official republication. CJ adds the Korcham academy listing and a university announcement (not primary CJ recruitment). KSTI direct application board is linked from the university's historical official education notice; reachability and present listings still need checking.
+- Work24 youth portal remains the primary source; government policy (policy_only), Mainbiz and Sejong Chamber notices (operator_fallback) are supplemental, not a replacement for the portal's complete filtered list. Identity-only and policy-only pages cannot establish recruitment evidence coverage.
+- Reports distinguish primary_gaps, primary_status and fallback_evidence; per-page role, method, attempt_errors retain HTTP failure evidence even if rendering succeeds. Transient HTTP/network errors receive one bounded retry. Browser HTTP 4xx/5xx cannot become evidence. Evidence counts are still not offer counts, and all groups remain bounded/partial.
+- Historical course seeds must not be treated as new openings. University announcements and broad multi-company operator listings require cohort/company verification against an authoritative detailed notice before Page changes.
