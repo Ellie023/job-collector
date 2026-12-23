@@ -37,6 +37,13 @@ HANDS_ON = re.compile(r"개발|엔지니어|운영|백엔드|서버|아키텍|�
 def business_only(title):
     """'금융 클라우드 사업기획·마케팅' names a technology but is not technical work."""
     return bool(BUSINESS.search(title)) and not HANDS_ON.search(BUSINESS_PHRASE.sub(" ",title))
+# Technical titles that TECH does not name: IDC/IT assistants, app testing, model research, open recruitment.
+IT_WORK = re.compile(r"(?<![A-Za-z])(?:IT|IDC|MLOps|LLM|NLP|R&D)(?![A-Za-z])|\b[Tt]est(?:ing)?\b|전산|데이터\s*센터|기술\s*(?:연구|지원)|연구\s*개발|정보(?:보호|통신|시스템)|머신\s*러닝|딥\s*러닝|공채|공개\s*채용|전\s*직군")
+CLOUD_COMPANY = re.compile(r"(?:NAVER|네이버|NHN|KT|메가존)\s*(?:CLOUD|클라우드)",re.I)
+def technical(text):
+    """The employer's own name ('메가존클라우드') is not evidence of technical work."""
+    text=CLOUD_COMPANY.sub(" ",text)
+    return bool(TECH.search(text) or IT_WORK.search(text))
 def now(): return dt.datetime.now(KST)
 def stamp(): return now().strftime("%Y-%m-%d %H:%M:%S")
 def norm(s): return re.sub(r"\s+"," ",s or "").strip()
@@ -189,7 +196,7 @@ def classify(src,url,label,page):
     if re.search(r"(?:석사|박사)\s*(?:필수|이상)",label): return None
     if re.search(r"경력\s*\d+\s*년\s*이상",label) and not JUNIOR.search(title): return None
     # No unsupported assumptions about location, deadline or actual apply button.
-    tech=bool(TECH.search(title+" "+label))
+    tech=technical(title+" "+label)
     declared_kind=eligibility.employment_kind(job.get("employmentType"),title,label,job.get("description"))
     kind="인턴" if re.search(r"인턴|\bintern",title+" "+label,re.I) or declared_kind=="인턴" else "계약직" if "계약직" in title+" "+label or declared_kind=="계약직" else "정규직" if "정규직" in label or declared_kind=="정규직" else "고용형태 미확인"
     roll="수시" if re.search(r"상시 모집|상시채용|채용\s*시\s*(?:까지|마감)|채용시까지",label+" "+body[:1200]) else None
@@ -350,10 +357,9 @@ def collect(src, args, sheet):
             text=job.get("description") or "\n".join(page.body)
             # English years of experience only from the posting itself, not from a whole page.
             limit,why=eligibility.strictest(eligibility.graduation_check(title,text),eligibility.experience_check(row[3],job.get("description"))) if row else ("","")
-            if row and business_only(row[3]):
-                # Policy: general assistant/contract work is kept as a low-fit extra; other business roles are not.
-                if GENERAL.search(row[3]) or row[10]=="계약직": row[14]="하"
-                else: nontech+=1; limit,why="제외","비기술 직무"
+            if row and (row[14]=="하" or business_only(row[3])):
+                # Policy: non-technical work is counted, never stored, assistant and contract jobs included.
+                nontech+=1; limit,why="제외","비기술 직무"
             if row and not read and limit!="제외":
                 unread+=1
                 if not limit: limit,why="검토","상세 본문 미확인"
