@@ -10,10 +10,6 @@ on:
         description: 'Write real candidates to existing DB'
         type: boolean
         default: false
-      detail_url:
-        description: 'Optional explicit public posting URL for validation (requires source)'
-        type: string
-        default: ''
   # Dry-run smoke test, so this workflow can be verified before it reaches main.
   pull_request:
     paths: ['platform_*.py', 'tests/test_platform_*.py', '.github/workflows/platform-collect.yml']
@@ -36,13 +32,11 @@ jobs:
       - id: sources
         env:
           REQUESTED_SOURCE: ${{ inputs.source }}
-          DETAIL_URL: ${{ inputs.detail_url }}
         run: |
           python - <<'PY'
           import json,os
           from platform_sources import sources
           requested=os.getenv("REQUESTED_SOURCE","")
-          if os.getenv("DETAIL_URL") and not requested:raise SystemExit("detail_url requires a source")
           selected=[{"id":i,"name":s["name"]} for i,s in enumerate(sources()) if not requested or s["name"]==requested]
           if not selected:raise SystemExit("unknown source")
           with open(os.environ["GITHUB_OUTPUT"],"a") as f:f.write("matrix="+json.dumps({"include":selected},ensure_ascii=False)+"\n")
@@ -69,34 +63,55 @@ jobs:
           exit 1
       - run: python -m unittest discover -s tests -v
       - run: playwright install --with-deps chromium
-      - name: Restore newest completed write report for this source
-        if: (github.event_name == 'schedule' && vars.PLATFORM_ENABLE_WRITES == 'true') || inputs.write
+      - name: Check recovery key
+        id: recovery-key
+        env:
+          REPORT_ENCRYPTION_KEY: ${{ secrets.REPORT_ENCRYPTION_KEY }}
+          WRITE_REQUESTED: ${{ (github.event_name == 'schedule' && vars.PLATFORM_ENABLE_WRITES == 'true') || (github.event_name == 'workflow_dispatch' && inputs.write) }}
+        shell: bash
+        run: |
+          if [[ -z "$REPORT_ENCRYPTION_KEY" && "$WRITE_REQUESTED" != "true" ]]; then
+            echo "available=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          python platform_report.py check-key
+          echo "available=true" >> "$GITHUB_OUTPUT"
+      - name: Restore newest completed encrypted write checkpoint for this source
+        if: (github.event_name == 'schedule' && vars.PLATFORM_ENABLE_WRITES == 'true') || (github.event_name == 'workflow_dispatch' && inputs.write)
         env:
           GH_TOKEN: ${{ github.token }}
+          REPORT_ENCRYPTION_KEY: ${{ secrets.REPORT_ENCRYPTION_KEY }}
           SOURCE_ID: ${{ matrix.id }}
+          REQUESTED_SOURCE: ${{ matrix.name }}
         shell: bash
         run: |
           mkdir -p previous
+          # Check listing errors explicitly; an unreadable latest checkpoint must not be silently ignored.
+          ids=$(gh run list --workflow platform-collect.yml --branch "$GITHUB_REF_NAME" --limit 30 --json databaseId,status --jq '.[] | select(.status=="completed") | .databaseId')
           while read -r id; do
             [[ -z "$id" || "$id" == "$GITHUB_RUN_ID" ]] && continue
-            rm -f previous/platform-report.json
-            if gh run download "$id" -n "platform-source-$SOURCE_ID" -D previous 2>/dev/null &&
-              python -c 'import json; r=json.load(open("previous/platform-report.json")); assert any(x.get("write_enabled") is True for x in r)' ; then
-              break
-            fi
-            rm -f previous/platform-report.json
-          done < <(gh run list --workflow platform-collect.yml --branch "$GITHUB_REF_NAME" --limit 30 --json databaseId,status --jq '.[] | select(.status=="completed") | .databaseId')
+            rm -f previous/platform-recovery.enc
+            # Distinguish an absent artifact from a failed download.
+            count=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id/artifacts" --paginate --jq ".artifacts[] | select(.name == \"platform-recovery-$SOURCE_ID\" and .expired == false) | .id")
+            [[ -z "$count" ]] && continue
+            gh run download "$id" -n "platform-recovery-$SOURCE_ID" -D previous >/dev/null
+            code=0
+            python platform_report.py check --path previous/platform-recovery.enc --source "$REQUESTED_SOURCE" || code=$?
+            if [[ "$code" == 0 ]]; then break; fi
+            if [[ "$code" != 2 ]]; then exit 3; fi
+            rm -f previous/platform-recovery.enc
+          done <<< "$ids"
       - name: Search and verify
         env:
-          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
-          SPREADSHEET_ID: ${{ secrets.SPREADSHEET_ID }}
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ github.event_name != 'pull_request' && secrets.GOOGLE_SERVICE_ACCOUNT_JSON || '' }}
+          SPREADSHEET_ID: ${{ github.event_name != 'pull_request' && secrets.SPREADSHEET_ID || '' }}
+          REPORT_ENCRYPTION_KEY: ${{ secrets.REPORT_ENCRYPTION_KEY }}
           BRAVE_SEARCH_API_KEY: ${{ secrets.BRAVE_SEARCH_API_KEY }}
           SARAMIN_API_KEY: ${{ secrets.SARAMIN_API_KEY }}
           WORK24_API_KEY: ${{ secrets.WORK24_API_KEY }}
           PLATFORM_ENABLE_WRITES: ${{ vars.PLATFORM_ENABLE_WRITES }}
           REQUESTED_SOURCE: ${{ matrix.name }}
           MANUAL_WRITE: ${{ inputs.write }}
-          DETAIL_URL: ${{ inputs.detail_url }}
           EVENT_NAME: ${{ github.event_name }}
         shell: bash
         run: |
@@ -104,10 +119,9 @@ jobs:
           if [[ "$EVENT_NAME" == "pull_request" ]]; then
             args=(--source "$REQUESTED_SOURCE" --browser --max-queries 2 --max-details 3 --time-budget 180 --report platform-report.json)
           fi
-          [[ -n "$DETAIL_URL" ]] && args+=(--detail-url "$DETAIL_URL")
           if [[ "$EVENT_NAME" == "workflow_dispatch" && "$MANUAL_WRITE" == "true" ]] || [[ "$EVENT_NAME" == "schedule" && "$PLATFORM_ENABLE_WRITES" == "true" ]]; then
             args+=(--write)
-            [[ -f previous/platform-report.json ]] && args+=(--recover previous/platform-report.json)
+            [[ -f previous/platform-recovery.enc ]] && args+=(--recover previous/platform-recovery.enc)
           fi
           # Bounded per-source timeout leaves time to archive checkpoint before job timeout.
           code=0
@@ -115,30 +129,18 @@ jobs:
           # Exit 2 = partial by design. A smoke test only fails on real errors (3, 124, ...).
           [[ "$EVENT_NAME" == "pull_request" && "$code" == 2 ]] && code=0
           exit "$code"
-      - name: Summarize result
+      - name: Summarize result (counts only)
         if: always()
-        run: |
-          python - <<'PY'
-          import json,os
-          from pathlib import Path
-          p=Path("platform-report.json")
-          rows=json.loads(p.read_text()) if p.exists() else []
-          keys=("name","status","detail_links","known_skipped","details","found","saved","duplicates")
-          out=["|출처|상태|링크|기존 제외|상세|후보|저장|중복|","|"+"---|"*len(keys)]
-          out+=["|"+"|".join(str(r.get(k,"-")) for k in keys)+"|" for r in rows]
-          out+=[f"\n검토 {len(r.get('review',[]))}건, 미저장 {len(r.get('pending',[]))}건, 복구 종료 {len(r.get('dropped',[]))}건; 오류: "+("; ".join(r.get("errors",[])[:5]) or "없음") for r in rows]
-          if not rows:out=["보고서 없음"]
-          with open(os.environ["GITHUB_STEP_SUMMARY"],"a") as f:f.write("\n".join(out)+"\n")
-          # Public posting data only; never DB contents.
-          for r in rows:
-              print("RESULT",json.dumps({k:r.get(k) for k in keys+("list_attempts","lists_with_links","errors")},ensure_ascii=False))
-              for c in r.get("candidates",[]):print("CANDIDATE",json.dumps([c[1],c[3],c[8],c[11][:250],c[12],c[16],c[18][:160]],ensure_ascii=False))
-              for x in r.get("review",[]):print("REVIEW",json.dumps(x,ensure_ascii=False))
-          PY
+        env:
+          REQUESTED_SOURCE: ${{ matrix.name }}
+        run: python platform_report.py summarize --path platform-report.json --source "$REQUESTED_SOURCE"
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: always() && steps.recovery-key.outputs.available == 'true' && hashFiles('platform-recovery.enc') != ''
         with:
-          name: platform-source-${{ matrix.id }}
-          path: platform-report.json
-          if-no-files-found: warn
+          name: platform-recovery-${{ matrix.id }}
+          path: platform-recovery.enc
+          if-no-files-found: error
           retention-days: 14
+      - name: Remove local report files
+        if: always()
+        run: rm -f platform-report.json platform-report.json.tmp platform-recovery.enc previous/platform-recovery.enc

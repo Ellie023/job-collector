@@ -7,30 +7,28 @@
 - 고용24는 사이트에 공개된 장애인 병행/전용 검색 필드를 이용하되 실제 필터 적용 여부는 검증 필요. KEAD는 공개 게시판 검색어와 공개 상세 ID, 원티드는 공개 HTML/일반 브라우저 렌더링을 사용. 접근 차단은 우회하지 않음.
 - 공개 상세의 JobPosting JSON-LD 및 텍스트를 확인한다. 채용 사이트가 SPA/차단/이미지/첨부파일인 경우 미확인으로 분리한다. 아직 전수 순회·모든 검색 필터 검증·마감순 우선 스캔·다직렬 분리·기업 규모별 전국 필터·일반 어시스턴트 예외의 완전 구현은 아님. 특히 잡알리오 기관명/직렬 추출과 자소설닷컴 다직무는 실제 HTML 확보 후 추가 검증 필요. 신규 후보가 없더라도 검색 이력을 저장하고 전체 탐색을 확인하지 않은 회차는 종료코드 2(부분 확인). 실제 접수/제출 성공을 주장하지 않는다.
 - 선택적 허가된 외부 검색 API: Actions secret `BRAVE_SEARCH_API_KEY`가 있으면 공식 도메인 한정 검색으로 보완. 미설정이면 해당 보완 검색은 실행하지 않는다. 차단 상태를 자동 극복하거나 검색 스니펫만으로 저장하지 않는다.
-- 복구: report의 pending rows를 다음 회차 이전 artifact에서 받아 실제 상세 재확인/중복 검사 후 처리. API 응답 불확실 시 원본 재조회만 하고 무조건 append 재시도하지 않는다.
+- 복구: 암호화된 checkpoint의 pending rows를 다음 쓰기 회차에서 복호화해 실제 상세 재확인/중복 검사 후 처리. API 응답 불확실 시 원본 재조회만 하고 무조건 append 재시도하지 않는다.
 - core와 플랫폼 workflow는 동일 concurrency group을 사용. ChatGPT 예약 작업과의 분산 락은 아니다. 여러 시스템의 동시에 동일 후보 저장은 여전히 경쟁 가능. 검증 후 단계적 전환을 권장한다.
 
 ## 실행
 ```bash
 python -m unittest discover -s tests -v
 python platform_collector.py --source 원티드 --browser --max-queries 3 --report platform-report.json
-python platform_collector.py --source 원티드 --detail-url https://www.wanted.co.kr/wd/403302 --report pilot.json
-# 실제 적합 공고만 사용자 DB에 추가: 환경변수는 전용 secret으로 전달한다.
-python platform_collector.py --source 원티드 --detail-url https://www.wanted.co.kr/wd/403302 --write --report pilot-write.json
+## 명시적 상세 URL 검증은 로컬 CLI에서만 수행한다(공개 Actions 입력/로그에 URL을 남기지 않음).
 ```
 GitHub Actions: Platform and public IT job collection. 예약은 06:30 KST, 처음에는 별도 변수 `PLATFORM_ENABLE_WRITES`를 설정하지 않는다(예약 dry-run). 수동 write는 사용자가 선택한 경우만. 검증 완료 전 기존 예약 작업과 core workflow를 중지/변경하지 않는다. 별도 일회성 파일럿 workflow는 검증 후 개발 브랜치에서도 제거했다. 실행 기록은 아래 링크에 남아 있다.
 
 ## 2026-12-23 파일럿 결과 (운영 전환 불가)
 - 기존 6개 + 새 단위 테스트 11개 통과 (로컬 및 첫 Actions).
 - 로컬에서 11개 출처의 제한된 첫 목록 요청을 시험. 원티드는 링크 20개 확보 및 실제 신규 직무 1개 상세 추출. 사람인 일반/장애인 검색은 각각 링크 40개 확보, 표본 상세 기업/직무 식별 실패. 장애인고용공단은 링크 10개 확보, 표본 상세는 기술 직무 근거 부족. 잡코리아 일반/장애인, 자소설닷컴, 잡알리오, 인크루트 장애인 목록 HTTP 오류; 고용24 및 기업 공식 장애인 목록 링크 미확보. 전체 검색 미검증.
-- 원티드 403642 (위브솔루션즈): 로컬 Python 목록→상세 추출 후 독립 Sheets 커넥터로 실제 추가, 19개 필드 재조회 및 기존 66개 행의 값/수식 비교 통과. 이 결과는 Python 서비스 계정 쓰기 검증과 구분한다.
-- 첫 Actions 파일럿 [실행](https://github.com/Ellie023/job-collector/actions/runs/51183263086)은 원티드 상세 HTTP 오류로 쓰기 단계 미실행. 별도 저장 검증 [두 번째 실행](https://github.com/Ellie023/job-collector/actions/runs/51227345778)은 성공. 로컬에서 확인한 공개 상세 공고(문토 403302)를 기존 서비스 계정으로 실제 append, 재조회, 재실행 중복 차단, 검색 이력 append·재조회까지 검증. 원본 DB는 66→68건(커넥터 1건 + Actions 1건), 기존 66개 행의 값/수식 비교 일치. 러너 직접 HTTP 상세 접근은 원티드 403, 인크루트 200, 한국장애인고용공단 200. 전체 자동 탐색 성공과는 구분한다.
+- 원티드 공고 1건: 로컬 Python 목록→상세 추출 후 독립 Sheets 커넥터로 실제 추가, 19개 필드 재조회 및 기존 66개 행의 값/수식 비교 통과. 이 결과는 Python 서비스 계정 쓰기 검증과 구분한다.
+- 첫 Actions 파일럿 [실행](https://github.com/Ellie023/job-collector/actions/runs/51183263086)은 원티드 상세 HTTP 오류로 쓰기 단계 미실행. 별도 저장 검증 [두 번째 실행](https://github.com/Ellie023/job-collector/actions/runs/51227345778)은 성공. 로컬에서 확인한 공개 상세 공고 1건를 기존 서비스 계정으로 실제 append, 재조회, 재실행 중복 차단, 검색 이력 append·재조회까지 검증. 원본 DB는 66→68건(커넥터 1건 + Actions 1건), 기존 66개 행의 값/수식 비교 일치. 러너 직접 HTTP 상세 접근은 원티드 403, 인크루트 200, 한국장애인고용공단 200. 전체 자동 탐색 성공과는 구분한다.
 - 기존 자동화는 중지하지 않으며 이 브랜치는 검증을 위한 초안이다.
 
 
 ## 후속 수정 (2026-12-23)
 - 사람인 모바일 상세의 title/description, 실제 표시된 경력·학력·근무지역·접수기간을 파싱. 장애인 검색어만으로 우대 판정하지 않고 공고 본문 근거 확인.
-- 로컬 목록→상세: 일반 검색 40개 링크 중 첫 3개에서 실제 적합 후보 3개(앰진, 윕스, 블록퓨처); 장애인 검색 첫 3개 중 컴즈 QA/Test Engineer 1개(장애인 우대 명시).
+- 로컬 목록→상세: 일반 검색 40개 링크 중 첫 3개에서 실제 적합 후보 3개; 장애인 검색 첫 3개 중 QA/Test Engineer 1개(장애인 우대 명시).
 - 고용24: 검색어 및 장애인 필터가 반환 HTML에 반영되고 공식 "검색 결과가 없습니다"가 확인된 경우 검색 0건으로 기록(다른 키워드는 별도 검색 필요).
 - 한국장애인고용공단: 공개 검색 폼에 맞게 bbsCode/bbsNm 및 지역·기업형태 필드를 전달. '백엔드' 검색 표본에서 실제 0건 확인. 전체 공고가 0건이라는 의미 아님.
 - 사람인 및 고용24의 공식 API 탐색 어댑터 추가. 유효 인증키가 있을 경우 각각 API 목록 검색을 우선하고 공고 상세 확인은 별도 수행. 키 없음/인증 오류/검색 결과 없음 구분. 실제 API 응답 검증은 사용자 승인 키 발급 후에만 가능.
@@ -47,7 +45,7 @@ GitHub Actions: Platform and public IT job collection. 예약은 06:30 KST, 처�
 - 키는 채팅·공개 저장소 코드·로그에 입력하지 않는다. `BRAVE_SEARCH_API_KEY`는 선택적 검색 보완이며 원문 조회 제한을 해제하지 않는다.
 
 ### 후속 실제 Actions 검증
-- [실행 51229149269](https://github.com/Ellie023/job-collector/actions/runs/51229149269) 성공. 21/21 tests; 러너가 사람인 일반 상세 2건(앰진 55889240, 블록퓨처 55806333)과 장애인 우대 상세 1건(컴즈 55752264)을 직접 가져와 기존 서비스 계정으로 신규 3건 append/readback. 이력 3회 재조회. 동일 일반 공고 2건 반복 실행 시 0건 저장/2건 중복. 기존 69개 행의 값/수식은 모두 동일, 총 72건으로 독립 커넥터 재조회 확인.
+- [실행 51229149269](https://github.com/Ellie023/job-collector/actions/runs/51229149269) 성공. 21/21 tests; 러너가 사람인 일반 상세 2건과 장애인 우대 상세 1건을 직접 가져와 기존 서비스 계정으로 신규 3건 append/readback. 이력 3회 재조회. 동일 일반 공고 2건 반복 실행 시 0건 저장/2건 중복. 기존 69개 행의 값/수식은 모두 동일, 총 72건으로 독립 커넥터 재조회 확인.
 - 이 검증은 명시적 실제 상세 URL을 통한 Actions 저장 검증이다. 원티드 등 나머지 출처의 독립 목록 탐색/전수 수집, 인증 API, 새 matrix 전체 예약 실행은 아직 미검증. 임시 테스트 workflow는 제거하고 Draft PR 유지.
 
 ## 안정화 (PR #3 후속)
@@ -64,3 +62,11 @@ GitHub Actions: Platform and public IT job collection. 예약은 06:30 KST, 처�
 - PR에서는 저장 없는 소규모 smoke 실행을 하며, 이때만 종료코드 2를 통과로 처리한다. `platform-collect.yml`은 이 변경 전까지 한 번도 실행된 적이 없다.
 - 연결 끊김과 시간 초과는 3초 뒤 한 번만 재시도한다. HTTP 응답(403 등)은 재시도하지 않는다.
 - [smoke 실행 51233270041](https://github.com/Ellie023/job-collector/actions/runs/51233270041): 11개 job 완료. 후보 5건(잡코리아 3, 사람인 장애인 2). 원티드·자소설닷컴은 러너에서 403.
+
+
+## 근무지·공개 보고서 보호 (PR #3 후속)
+- 잡코리아 실제 상세 응답 3개를 HTTP 200으로 읽고 JobPosting의 jobLocation.address.streetAddress만 제공하는 구조를 확인. 기존 region/locality-only 추출의 누락을 보완한다. 근무지주소 RecruitmentItem을 보조 근거로 사용하되 회사 주소와 일반 본문에서 지명을 임의로 추정하지 않는다. 복수 근무지는 중복 없이 보존하며 기존 수도권 필터는 유지.
+- 공개 Actions 로그 및 Summary는 출처/상태/건수/오류 유형만 남긴다. 원문 후보, URL, 자격요건, 유사 공고 검토 상세는 출력하지 않는다. 공개 수동 workflow의 상세 URL 입력은 제거(로컬 CLI 옵션은 유지).
+- 복구 전용 artifact는 platform-recovery.enc(Fernet 인증 암호화), 각 레코드는 name/write_enabled/pending/seen만 포함. 원문 포함 로컬 platform-report.json은 업로드하지 않고 작업 후 삭제. 암호화 키가 없으면 dry-run은 계속하되 artifact 없음, 쓰기 모드는 DB 초기화 전에 종료코드 3. 키가 잘못되거나 최신 encrypted checkpoint 인증/스키마 검증 실패 시 쓰기 중단. 이전 평문 artifact는 자동 복원하지 않는다(필요한 경우 소유자가 안전한 환경에서 별도 검토).
+- GitHub Settings → Secrets and variables → Actions → New repository secret에서 REPORT_ENCRYPTION_KEY 등록. Fernet.generate_key()로 생성한 URL-safe base64 32-byte 키를 로컬에서 안전하게 생성하여 등록한다. 키를 공개 로그/코드/채팅에 공유하지 말 것. 복구 기간 동안 같은 키를 유지하고 안전하게 백업; 키를 교체하면 이전 artifact의 복호화는 불가능하다. 키가 없을 때는 예약 쓰기 변수를 켜지 않는다.
+- 기존 38개 + 신규 12개 테스트 통과. 기존 테스트 수정/삭제 없음. 실제 DB 쓰기는 이번 변경에서 수행하지 않으며 PR/예약 설정 변경 없음. 공개 평문 로그 및 기존 artifact는 삭제하지 않고 소유자에게 실행 목록을 알린다.

@@ -8,6 +8,7 @@ from urllib.error import HTTPError
 from collector import HTML, Sheet, HEAD, DB, COVER, HISTORY, TECH, JUNIOR, FRONT, norm, structured, now, stamp, deadline_serial, db_error as core_db_error, browser_links
 from platform_sources import sources, TECH_WORDS
 from platform_api import discover_api
+from platform_report import ReportError, load_key, write_recovery, read_recovery
 TASK="플랫폼 및 공공 IT 채용 수집"
 def db_error(exc):
     # Never expose request URLs, response bodies, or credentials.
@@ -43,9 +44,15 @@ KOR_LOC=re.compile(r"서울|경기|인천|수도권|재택|성남|판교|과천|
 CORE=set(x["company"] for x in json.loads((Path(__file__).parent/"sources.json").read_text()))
 class Page(HTML):
     def __init__(self):
-        super().__init__(); self.meta={}; self.onclick=[]; self.headings=[]; self.heading=None
+        super().__init__(); self.meta={}; self.onclick=[]; self.headings=[]; self.heading=None; self.jobkorea_items=[]; self._recruit_item=None; self._item_depth=0; self._item_span=None
     def handle_starttag(self,tag,attrs):
         a=dict(attrs)
+        if tag=="div":
+            if self._recruit_item is not None:self._item_depth+=1
+            elif a.get("data-sentry-component")=="RecruitmentItem":
+                self._recruit_item=[];self._item_depth=1
+        if self._recruit_item is not None and tag=="span" and self._item_span is None:
+            self._item_span=[a.get("class",""),[]]
         if tag in ("h2","h3","h4"): self.heading=[tag,[]]
         if tag=="meta":
             k=a.get("property") or a.get("name")
@@ -53,9 +60,16 @@ class Page(HTML):
         if tag=="a" and a.get("onclick"): self.onclick.append((a["onclick"],len(self.links)))
         super().handle_starttag(tag,attrs)
     def handle_data(self,data):
+        if self._item_span is not None and not self.skip:self._item_span[1].append(data)
         if self.heading:self.heading[1].append(data)
         super().handle_data(data)
     def handle_endtag(self,tag):
+        if tag=="span" and self._item_span is not None:
+            cls,parts=self._item_span;self._recruit_item.append((cls,norm(" ".join(parts))));self._item_span=None
+        if tag=="div" and self._recruit_item is not None:
+            self._item_depth-=1
+            if self._item_depth==0:
+                self.jobkorea_items.append(self._recruit_item);self._recruit_item=None;self._item_span=None
         if self.heading and self.heading[0]==tag:
             self.headings.append(norm(" ".join(self.heading[1])));self.heading=None
         super().handle_endtag(tag)
@@ -131,6 +145,23 @@ def date_from(text):
         return dt.datetime.combine(d,dt.time(int(h),int(minute))).isoformat(timespec="minutes")
     except ValueError:return ""
 def safe_role(title):return norm(re.sub(r"^\[[^\]]*(?:지사|지역본부)\]\s*","",title))
+def jobkorea_location(page,addresses):
+    """Only JobPosting.jobLocation or the visible RecruitmentItem work-address field."""
+    values=[]
+    for address in addresses:
+        # Actual JobKorea JSON-LD frequently has streetAddress alone, without region/locality.
+        street=address.get("streetAddress")
+        if isinstance(street,str) and norm(street):
+            values.append(norm(street))
+        else:
+            region=norm(" ".join(str(address.get(k) or "") for k in ("addressRegion","addressLocality")))
+            if region:values.append(region)
+    if not values:
+        for item in page.jobkorea_items:
+            if item and item[0][1]=="근무지주소":
+                values.extend(v for cls,v in item[1:] if "text-[#222222]" in cls.split() and v and v not in ("미확인","지도보기","-"))
+    return "; ".join(dict.fromkeys(values))
+
 def classify_detail(src,url,label,page):
     key=src["key"]; job=next(structured(page.jsonld),{})
     body=norm(" ".join(page.body))
@@ -209,7 +240,7 @@ def classify_detail(src,url,label,page):
         addresses=[x for x in addresses if isinstance(x,dict)]
         foreign=[a for a in addresses if a.get("addressCountry") and str(a["addressCountry"]).upper() not in ("KR","KOR","KOREA","SOUTH KOREA","REPUBLIC OF KOREA","한국","대한민국")]
         if addresses and len(foreign)==len(addresses):return None,"해외 근무 제외"
-        loc=loc or "; ".join(norm(str(a.get("addressRegion",""))+" "+str(a.get("addressLocality",""))) for a in addresses if a not in foreign).strip("; ")
+        loc=loc or (jobkorea_location(page,[a for a in addresses if a not in foreign]) if key=="jobkorea" else "; ".join(norm(str(a.get("addressRegion",""))+" "+str(a.get("addressLocality",""))) for a in addresses if a not in foreign).strip("; "))
         kinds=job.get("employmentType") or ""
         kind=kind or ", ".join(str(x) for x in kinds) if isinstance(kinds,list) else kind or str(kinds)
         kind={"FULL_TIME":"정규직","INTERN":"인턴","CONTRACTOR":"계약직","TEMPORARY":"기간제"}.get(kind,kind)
@@ -219,6 +250,7 @@ def classify_detail(src,url,label,page):
         if isinstance(exp,dict):exp=months_experience(exp.get("monthsOfExperience"))
         elif isinstance(exp,str):exp=labeled_experience(exp)
         qual=norm((qual+" "+str(exp)).strip())
+    if key=="jobkorea" and not loc:loc=jobkorea_location(page,[])
     # Strong evidence from actual detail, not mixed list text or general navigation.
     if key=="wanted":
         want_meta=pick_text(body,re.escape(company)+r"\s*[∙·]\s*",re.escape(title),160)
@@ -458,6 +490,7 @@ def run_source(src,args,sheet,result,checkpoint,recovery,seen=None):
             if is_recovery:return row,True
             result["found"]+=1;result["candidates"].append(row);persist(row)
             return row,True
+        except ReportError:raise
         except Exception as e:
             result["review"].append({"url":url,"reason":"상세 접근/파싱 오류 "+db_error(e)});result["errors"].append("상세 "+db_error(e))
             if is_blocked(e):blocked.add(urlsplit(url).hostname)
@@ -538,25 +571,44 @@ def main():
     p.add_argument("--max-details",type=int,default=20)
     p.add_argument("--detail-url",action="append",help="Explicit real posting(s) for constrained integration validation")
     p.add_argument("--time-budget",type=int,default=0,help="Seconds per source; 0 means unlimited")
-    p.add_argument("--recover",type=Path)
+    p.add_argument("--recover",type=Path,help="Encrypted recovery checkpoint")
+    p.add_argument("--recovery-out",type=Path,default=Path("platform-recovery.enc"))
     p.add_argument("--report",default="platform-report.json")
     a=p.parse_args()
     ss=[s for s in sources() if not a.source or s["name"] in a.source]
     if not ss or (a.source and len(ss)!=len(set(a.source))):p.error("unknown --source")
     if a.detail_url and len(ss)!=1:p.error("--detail-url requires exactly one source")
     if a.max_queries<1 or a.max_details<1 or a.max_pages<1:p.error("positive bounds required")
-    results=[];checkpoint=lambda:atomic_report(a.report,results)
+    results=[]
+    # A write without an encrypted recovery checkpoint is never authorized.
+    try:
+        key=load_key(required=a.write or bool(a.recover))
+        old=read_recovery(a.recover,key) if a.recover else []
+        if a.recover and (not a.write or not old or any(not r["write_enabled"] or r["name"] not in {s["name"] for s in ss} for r in old)):
+            raise ReportError("invalid recovery source or mode")
+        if key is not None and Path(a.report).resolve()==a.recovery_out.resolve():raise ReportError("report paths overlap")
+    except ReportError:
+        results=[{"name":s["name"],"status":"실행 오류","errors":["복구 암호화 설정 오류"],"write_enabled":False} for s in ss]
+        atomic_report(a.report,results);return 3
+    def checkpoint():
+        # Encrypt first, before any write guarded by persist(). A failure stops the operation.
+        if key is not None:write_recovery(a.recovery_out,results,key)
+        atomic_report(a.report,results)
     try:sheet=PlatformSheet() if a.write else None
     except Exception as e:
-        results.append({"status":"DB 초기화 실패","error":db_error(e)});checkpoint();return 3
-    old=[]
-    if a.recover and a.recover.exists():
-        old=json.loads(a.recover.read_text())
-    for src in ss:
-        result={};results.append(result)
+        results.extend({"name":s["name"],"status":"DB 초기화 실패","errors":[db_error(e)],"write_enabled":False} for s in ss)
+        atomic_report(a.report,results);return 3
+    # Keep untouched sources' queues in every checkpoint even with multiple CLI sources.
+    results.extend({"name":s["name"],"status":"부분 확인","write_enabled":bool(a.write),
+                    "pending":[row for rec in old if rec["name"]==s["name"] for row in rec["pending"]],
+                    "seen":{u:t for rec in old if rec["name"]==s["name"] for u,t in rec["seen"].items()}} for s in ss)
+    for src,result in zip(ss,results):
         pending=[row for rec in old if rec.get("name")==src["name"] for row in rec.get("pending",[]) if isinstance(row,list) and len(row)==len(HEAD)]
         seen={u:t for rec in old if rec.get("name")==src["name"] for u,t in (rec.get("seen") or {}).items()}
         try:run_source(src,a,sheet,result,checkpoint,pending,seen)
+        except ReportError:
+            result.update(status="실행 오류");result.setdefault("errors",[]).append("복구 암호화 설정 오류")
+            atomic_report(a.report,results);return 3
         except Exception as e:
             result.update(name=src["name"],status="실행 오류");result.setdefault("errors",[]).append(db_error(e));checkpoint()
         print(src["name"],result.get("status"),"found",result.get("found","?"),"saved",result.get("saved","?"),"duplicates",result.get("duplicates","?"),"history",result.get("history_verified","dry-run"),flush=True)
@@ -570,7 +622,13 @@ def main():
                     result["status"]="최종 재조회 불일치"
             except Exception as e:
                 result["final_verification_error"]=db_error(e);result["status"]="최종 재조회 오류"
+                result["pending"] += [r for r in result.get("verified",[]) if r not in result["pending"]]
     checkpoint()
     # 3: run/DB failure that needs attention. 2: bounded search, deliberately partial (never a false green).
     return 3 if any(r.get("status") in HARD_FAILURES for r in results) else 2
-if __name__=="__main__":sys.exit(main())
+if __name__=="__main__":
+    try:sys.exit(main())
+    except Exception as e:
+        # No exception message or traceback in public Action logs.
+        print("실행 오류",db_error(e),file=sys.stderr)
+        sys.exit(3)
