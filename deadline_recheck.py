@@ -11,14 +11,16 @@ import secrets
 import urllib.error
 import urllib.parse as u
 import urllib.request as req
+from collections import Counter
 from pathlib import Path
 from collector import (DB, COVER, HISTORY, HEAD, KST, HTML, ROOT, Sheet, TECH,
                        FRONT, norm, structured, same, db_error)
+from deadline_sources import LISTINGS, ListingError
 
 EPOCH = dt.datetime(1899, 12, 30)
 TASK = "IT 채용 마감 재점검"
 PLATFORMS = [
-    ("사람인", "https://www.saramin.co.kr/zf_user/jobs/list/job-category", r"/(?:job-search/view|zf_user/jobs/relay/view|zf_user/jobs/view)"),
+    ("사람인", "https://www.saramin.co.kr/zf_user/search/recruit?searchword=%EA%B0%9C%EB%B0%9C+%EC%8B%A0%EC%9E%85", r"/(?:job-search/view|zf_user/jobs/relay/view|zf_user/jobs/view)"),
     ("잡코리아", "https://www.jobkorea.co.kr/recruit/joblist", r"/Recruit/GI_Read/\d+"),
     ("자소설닷컴", "https://jasoseol.com/recruit", r"/(?:recruit|recruitment)/\d+"),
     ("원티드", "https://www.wanted.co.kr/wdlist", r"/wd/\d+"),
@@ -33,6 +35,27 @@ CLOSED = {"마감", "마감됨", "접수 종료", "채용 종료", "closed", "ex
 OPEN = {"접수중", "접수 중", "모집중", "모집 중", "open", "accepting applications"}
 JUNIOR = re.compile(r"신입|경력\s*무관|인턴|\b(?:intern(?:ship)?|new grad(?:uate)?|entry.level)\b", re.I)
 EXCLUDE = re.compile(r"어시스턴트|계약직|\b(?:assistant|contractor|contract)\b|(?:석사|박사)\s*(?:필수|이상)|경력\s*\d+\s*년\s*이상", re.I)
+
+MAX_PAGE = 7_000_000
+MAX_JSON = 20_000_000
+
+class AuditError(ValueError):
+    """Expected verification failure. Messages are fixed text, safe for public logs."""
+
+def reason(exc):
+    # Never print URLs, employers or response bodies: Actions logs are public.
+    if isinstance(exc,urllib.error.HTTPError):
+        return f"HTTP {exc.code}"
+    if isinstance(exc,(AuditError,ListingError)):
+        return str(exc)
+    if isinstance(exc,urllib.error.URLError):
+        return "연결 실패"
+    return type(exc).__name__
+
+def close(a,b):
+    """Compare Sheets values; date serials may lose float precision (30 s tolerance)."""
+    numeric=all(isinstance(v,(int,float)) and not isinstance(v,bool) for v in (a,b))
+    return abs(a-b)<30/86400 if numeric else a==b
 
 def pad(row):
     return (list(row) + [""] * 19)[:19]
@@ -81,7 +104,7 @@ class AuditHTML(HTML):
             self._heading[1].append(data)
     def handle_endtag(self,tag):
         if tag=="title" and self._title is not None:
-            self.document_title=norm(" ".join(self._title)); self._title=None
+            self.document_title=self.document_title or norm(" ".join(self._title)); self._title=None
         if self._heading and self._heading[0]==tag:
             self.headings.append(norm(" ".join(self._heading[1])))
             self._heading=None
@@ -92,12 +115,12 @@ class Redirect(req.HTTPRedirectHandler):
         self.allowed = allowed
     def redirect_request(self, request, fp, code, msg, headers, newurl):
         if not authorized(newurl, self.allowed):
-            raise ValueError("untrusted redirect")
+            raise AuditError("허용되지 않은 리디렉션")
         return super().redirect_request(request, fp, code, msg, headers, newurl)
 
 def fetch_page(url, allowed):
     if not authorized(url, allowed):
-        raise ValueError("untrusted host")
+        raise AuditError("허용되지 않은 호스트")
     opener = req.build_opener(Redirect(allowed))
     p = u.urlsplit(url)
     url = u.urlunsplit((p.scheme,p.netloc,u.quote(p.path,safe="/%:@!$&'()*+,;=-._~"),u.quote(p.query,safe="=&%:+;/?@,-._~"),""))
@@ -105,13 +128,40 @@ def fetch_page(url, allowed):
     with opener.open(request, timeout=12) as response:
         final = response.geturl()
         if not authorized(final, allowed):
-            raise ValueError("untrusted final URL")
-        data = response.read(2_000_001)
-        if len(data) > 2_000_000:
-            raise ValueError("page exceeds limit")
+            raise AuditError("허용되지 않은 최종 주소")
+        data = response.read(MAX_PAGE+1)
+        if len(data) > MAX_PAGE:
+            raise AuditError("페이지 크기 초과")
         page = AuditHTML()
         page.feed(data.decode(response.headers.get_content_charset() or "utf-8", errors="replace"))
         return final, page
+
+def fetch_json(url, allowed):
+    if not authorized(url, allowed):
+        raise AuditError("허용되지 않은 호스트")
+    request = req.Request(url, headers={"User-Agent":"CareerMonitor/1.0", "Accept":"application/json"})
+    with req.build_opener(Redirect(allowed)).open(request, timeout=20) as response:
+        data = response.read(MAX_JSON+1)
+    if len(data) > MAX_JSON:
+        raise AuditError("응답 크기 초과")
+    try:
+        return json.loads(data)
+    except ValueError:
+        raise AuditError("JSON 아님") from None
+
+class Listings:
+    """Each public JSON listing is loaded at most once per run, failures included."""
+    def __init__(self, get=fetch_json):
+        self.get=get
+        self.cache={}
+    def load(self,name):
+        if name not in self.cache:
+            adapter,api_hosts,_,_=LISTINGS[name]
+            try:
+                self.cache[name]=(*adapter(lambda url:self.get(url,api_hosts),name),None)
+            except Exception as exc:
+                self.cache[name]=([],False,"목록 API "+reason(exc))
+        return self.cache[name]
 
 class BrowserFallback:
     """Only render public, successfully fetched pages; never bypass HTTP denial."""
@@ -123,7 +173,7 @@ class BrowserFallback:
         self.success=0
     def render(self,url,allowed):
         if not self.enabled or not authorized(url,allowed):
-            raise ValueError("browser rendering unavailable")
+            raise AuditError("렌더링 비활성")
         self.attempts+=1
         if self.browser is None:
             from playwright.sync_api import sync_playwright
@@ -141,13 +191,13 @@ class BrowserFallback:
         try:
             response=page.goto(url,wait_until="domcontentloaded",timeout=15000)
             if response is None or response.status>=400:
-                raise ValueError("browser HTTP unavailable")
+                raise AuditError("렌더링 HTTP 거부")
             page.wait_for_timeout(1500)
             if not authorized(page.url,allowed):
-                raise ValueError("untrusted browser URL")
+                raise AuditError("렌더링 중 외부 이동")
             rendered=page.content()
-            if len(rendered)>5_000_000:
-                raise ValueError("rendered page exceeds limit")
+            if len(rendered)>MAX_PAGE:
+                raise AuditError("렌더링 크기 초과")
             parsed=AuditHTML()
             parsed.feed(rendered)
             self.success+=1
@@ -187,8 +237,9 @@ def date_in_window(raw, today):
         if not parsed:
             # A datetime lacking TZ is useful for deciding what to revisit, not for closure.
             try:
-                day = dt.date.fromisoformat(str(raw)[:10])
-            except ValueError:
+                y,m,d = re.match(r"\s*(20\d{2})[.\-/]\s*(\d{1,2})[.\-/]\s*(\d{1,2})",str(raw)).groups()
+                day = dt.date(int(y),int(m),int(d))
+            except (AttributeError, ValueError):
                 return False
         else:
             day = (EPOCH + dt.timedelta(days=parsed[0])).date()
@@ -215,19 +266,48 @@ def heading_matches(page,title):
     return any(normalized_title(h)==normalized_title(str(title))
                for h in [*page.h1,*getattr(page,"headings",[])])
 
-def company_matches(page,company):
-    body=norm(" ".join(page.body))
-    return bool(re.search(r"(?<![\w])"+re.escape(str(company))+r"(?![\w])",body))
+CORP=re.compile(r"\(\s*[주유재사]\s*\)|㈜|㈔|주식회사|유한회사")
 
-def labeled_date(page):
-    """Read labelled full-year dates; do not invent missing year, time, or timezone."""
+def company_names(company):
+    """Spellings of one employer: '(주)A', 'A 주식회사', '에이(A)' -> A, 에이, ..."""
+    text=norm(CORP.sub(" ",str(company or "")))
+    names={text,norm(re.sub(r"\([^)]*\)"," ",text)),*map(norm,re.findall(r"\(([^)]*)\)",text))}
+    return {n.casefold() for n in names if len(n)>=2}
+
+def company_matches(page,company):
+    body=norm(CORP.sub(" "," ".join(page.body))).casefold()
+    return any(re.search(r"(?<!\w)"+re.escape(n)+r"(?!\w)",body) for n in company_names(company))
+
+DATE=r"(20\d{2})\s*[.년\-/]\s*(\d{1,2})\s*[.월\-/]\s*(\d{1,2})\s*일?\.?\s*(?:\([월화수목금토일]\))?"
+CLOCK=r"(?:\s*(\d{1,2})\s*(?::|시(?!작))\s*(\d{2})?)?"
+LABEL=re.compile(r"(?:마감일시|접수\s*마감일?|마감일|지원\s*마감|Application deadline|Closing date)\s*[:：]?\s*~?\s*"+DATE+CLOCK,re.I)
+PERIOD=re.compile(r"(?:접수|모집|지원|공고)\s*기간\s*[:：]?\s*"+DATE+CLOCK+r"\s*[~∼–-]\s*"+DATE+CLOCK,re.I)
+
+def labeled_date(page,kst=False):
+    """Read labelled full-year dates; do not invent missing year, time, or timezone.
+
+    A clock time is returned only with kst=True (Korean job boards); otherwise the
+    timezone is unknown and only the date is used."""
     body=norm(" ".join(page.body))
-    matches=re.findall(r"(?:마감일시|접수마감일|접수\s*마감|마감일|지원\s*마감|Application deadline|Closing date)\s*[:：]?\s*~?\s*(20\d{2})[.년\-/]\s*(\d{1,2})[.월\-/]\s*(\d{1,2})(?:일)?(?:\.?(?:\s*\([월화수목금토일]\))?)",body,re.I)
-    if len(set(matches))!=1:
-        return None
+    found=[m.groups() for m in LABEL.finditer(body)]+[m.groups()[5:] for m in PERIOD.finditer(body)]
+    if not found:
+        found=[m.groups() for m in LABEL.finditer(getattr(page,"meta",{}).get("description",""))]
+    days,clocks=set(),set()
     try:
-        y,m,d=map(int,matches[0])
-        return dt.date(y,m,d).isoformat()
+        for y,m,d,hh,mm in found:
+            day=dt.date(int(y),int(m),int(d))
+            days.add(day)
+            if hh is not None:
+                clocks.add((int(hh),int(mm or 0)))
+        if len(days)!=1:
+            return None
+        day=days.pop()
+        if not kst or len(clocks)!=1:
+            return day.isoformat()
+        hh,mm=clocks.pop()
+        if (hh,mm)==(24,0):
+            day,hh=day+dt.timedelta(days=1),0
+        return dt.datetime.combine(day,dt.time(hh,mm),KST).isoformat()
     except ValueError:
         return None
 
@@ -282,17 +362,17 @@ def proposed(row, job, current):
     # A date-only source does not disprove an existing exact time on that date.
     same_day_only = (parsed and parsed[1] is None and isinstance(row[8],(int,float))
                      and int(row[8]) == int(parsed[0]))
-    if parsed and not same_day_only and row[8] != parsed[0] and "충돌" not in note:
+    if parsed and not same_day_only and not close(row[8],parsed[0]) and "충돌" not in note:
         patch["I"] = parsed[0]
     if state and state != row[9]:
         patch["J"] = state
     if not parsed and not state:
         return {}
     patch["H"] = current.strftime("%Y-%m-%d %H:%M:%S")
-    patch["R"] = "공식 상세 공고 확인; " + note + ("; 접수 상태 미확인" if not state else "")
+    patch["R"] = job.get("_basis","공식 상세 공고 확인")+"; " + note + ("; 접수 상태 미확인" if not state else "")
     if "I" in patch or "J" in patch:
         diff = ", ".join(f"{col}: {row[ord(col)-65]} → {patch[col]}" for col in ("I","J") if col in patch)
-        patch["S"] = (str(row[18] or "") + "\n" + patch["H"] + " 공식 재점검 " + diff).strip()
+        patch["S"] = (str(row[18] or "") + "\n" + patch["H"] + " 공식 재점검 " + diff + (" | "+job["_source"] if job.get("_source") else "")).strip()
     return patch
 
 def formula_row(sheet, number, tab=DB):
@@ -312,7 +392,7 @@ def verified_patch(sheet, number, snapshot, patch, tab=DB):
         "data":[{"range":f"'{tab}'!{c}{number}","values":[[v]]} for c,v in patch.items()]}).execute(num_retries=0)
     back = pad(sheet.read(tab,f"A{number}:S{number}")[0])
     after = formula_row(sheet,number,tab)
-    if any(back[ord(c)-65]!=v for c,v in patch.items()):
+    if any(not close(back[ord(c)-65],v) for c,v in patch.items()):
         raise RuntimeError("patch readback mismatch")
     if any(formulas[i]!=after[i] for i in range(19) if chr(i+65) not in patch):
         raise RuntimeError("protected cell changed during write")
@@ -368,6 +448,11 @@ def auxiliary_urls(row):
                 out.setdefault(platform_identity(name,url),(name,url,allowed))
     return list(out.values())
 
+def detail_url(name,url):
+    """Saramin's desktop page loads the posting separately; its mobile page is complete."""
+    key=platform_identity(name,url)
+    return f"https://m.saramin.co.kr/job-search/view?rec_idx={key[1]}" if key[0]=="사람인" else url
+
 def normalized_title(value):
     # Only common job-board display suffixes and whitespace, not arbitrary fuzzy matches.
     value=re.sub(r"\s*(?:모집|채용 공고|채용)\s*$","",norm(value))
@@ -375,15 +460,21 @@ def normalized_title(value):
     return re.sub(r"\s+","",value).casefold()
 
 def auxiliary_deadline(page,url,row):
+    """Deadline on a board posting whose ID is already recorded in the row's history.
+
+    The ID and the employer must match. The title may have been reworded in the DB, so
+    a difference is reported instead of discarding the date. This is history-only
+    evidence: it never changes the official date or reception state."""
     job=exact_job(page,url)
-    if job and normalized_title(job.get("title"))==normalized_title(str(row[3])):
-        org=job.get("hiringOrganization",{})
-        if isinstance(org,dict) and norm(org.get("name","")).casefold()==norm(str(row[1])).casefold():
-            return parse_deadline(job.get("validThrough"))
-    # Public platform detail date label; proof needs exact title and employer.
-    if not heading_matches(page,row[3]) or not company_matches(page,row[1]):
-        return None
-    return parse_deadline(labeled_date(page))
+    org=job.get("hiringOrganization",{}) if job else {}
+    name=org.get("name","") if isinstance(org,dict) else ""
+    if not (company_names(name)&company_names(row[1])) and not company_matches(page,row[1]):
+        raise AuditError("기업명 불일치")
+    same_title=heading_matches(page,row[3]) or bool(job and normalized_title(job.get("title"))==normalized_title(str(row[3])))
+    parsed=(parse_deadline(job.get("validThrough")) if job else None) or parse_deadline(labeled_date(page,kst=True))
+    if not parsed:
+        raise AuditError("마감일 표기 없음")
+    return parsed,same_title
 
 # Explicitly bounded detail adapters. Title format is platform-specific; all
 # required employment/location labels must be present before a new row is proposed.
@@ -419,33 +510,80 @@ def board_detail(page,source,url):
             "description":career.group(1)+"; "+kind.group(1)+"; "+norm(" ".join(place.groups(default=""))),"labelOnly":True,
             "jobLocation":{"address":{"addressCountry":"KR","addressRegion":place.group(1),"addressLocality":place.group(2) or ""}}}
 
-def revisit_auxiliary(row,fetch=fetch_page,browser=None):
-    confirmed=[]
-    attempts=0
-    for name,url,allowed in auxiliary_urls(row):
-        attempts+=1
-        try:
-            final,page=fetch(url,allowed)
-            if not authorized(final,allowed) or platform_identity(name,final)!=platform_identity(name,url):
-                continue
-            date=auxiliary_deadline(page,final,row)
-            if not date and browser and browser.enabled:
-                final,page=browser.render(final,allowed)
-                if authorized(final,allowed) and platform_identity(name,final)==platform_identity(name,url):
-                    date=auxiliary_deadline(page,final,row)
-            if date:
-                confirmed.append((name,date))
-        except Exception:
-            continue
-    return attempts,confirmed
+def title_key(value):
+    return normalized_title(re.sub(r"^\s*\[[^\]]*\]","",str(value or "")))
 
-def source_search(src, current, platform=False, key="", limit=8, fetch=fetch_page, browser=None):
+def known(rows,new,link,registry):
+    """Duplicate check that also sees through employer spellings such as NAVER Cloud."""
+    def employer(value):
+        names=company_names(value)
+        return {registry[n]["company"] for n in names if n in registry} or names
+    for old in map(pad,rows):
+        if same(old,new) or link in str(old[18]):
+            return True
+        if employer(old[1])&employer(new[1]):
+            if title_key(old[3])==title_key(new[3]) or (new[2] and str(old[2])==str(new[2])):
+                return True
+    return False
+
+def listed(job_list,row,hosts):
+    """The row's posting in an official listing: by posting ID in its URL, else a unique exact title."""
+    url=str(row[4] or "")
+    if authorized(url,hosts):
+        for job in job_list:
+            if re.search(r"(?<![A-Za-z0-9])"+re.escape(job["_id"])+r"(?![A-Za-z0-9])",url):
+                return job
+    title=title_key(row[3])
+    matches=[j for j in job_list if title and title_key(j["title"])==title]
+    return matches[0] if len(matches)==1 else None
+
+def revisit_auxiliary(row,fetch=fetch_page,browser=None,listings=None):
+    """Return (attempts, [(platform, parsed deadline, same title)], [failure reason])."""
+    confirmed=[]
+    failures=[]
+    links=auxiliary_urls(row)
+    for name,url,allowed in links:
+        try:
+            if name=="점핏" and listings:
+                jobs,complete,error=listings.load(name)
+                number=url.rstrip("/").rsplit("/",1)[-1].split("?")[0]
+                job=next((j for j in jobs if j["_id"]==number),None)
+                parsed=parse_deadline(job["validThrough"]) if job else None
+                if not parsed:
+                    raise AuditError(error or "목록에 없음 또는 상시")
+                confirmed.append((name,parsed,normalized_title(job["title"])==normalized_title(str(row[3]))))
+                continue
+            final,page=fetch(detail_url(name,url),allowed)
+            if not authorized(final,allowed) or platform_identity(name,final)!=platform_identity(name,url):
+                raise AuditError("공고 번호 불일치")
+            try:
+                parsed,same_title=auxiliary_deadline(page,final,row)
+            except AuditError:
+                if not (browser and browser.enabled):
+                    raise
+                final,page=browser.render(final,allowed)
+                if platform_identity(name,final)!=platform_identity(name,url):
+                    raise AuditError("렌더링 후 공고 번호 불일치")
+                parsed,same_title=auxiliary_deadline(page,final,row)
+            confirmed.append((name,parsed,same_title))
+        except Exception as exc:
+            failures.append(name+": "+reason(exc))
+    return len(links),confirmed,failures
+
+def source_search(src, current, platform=False, key="", limit=8, fetch=fetch_page, browser=None, listings=None):
     name, url, pattern = src["company"], src["url"], src["detail"]
+    api_error=None
+    if listings and name in LISTINGS:
+        jobs,complete,api_error=listings.load(name)
+        if not api_error:
+            results=[(j["url"],j) for j in jobs if j["_entry"] is not False and date_in_window(j["validThrough"],current.date())]
+            return results, {"source":name,"status":"검색 성공" if complete else "부분 확인","links":len(jobs),"checked":len(jobs),
+                             "dated":len(results),"reason":"공개 목록 API 전 건 수신" if complete else "공개 목록 API 일부 페이지 누락"}
     hosts = {host(url), *src.get("hosts",[])}
     if platform:
         hosts |= AUX_HOSTS.get(name,set())
     links = {}
-    errors = []
+    errors = [api_error] if api_error else []
     try:
         final,page = fetch(url,hosts)
         raw = [(u.urljoin(final,h),t) for h,t in page.links]
@@ -454,20 +592,22 @@ def source_search(src, current, platform=False, key="", limit=8, fetch=fetch_pag
                 final,page=browser.render(final,hosts)
                 raw += [(u.urljoin(final,h),t) for h,t in page.links]
             except Exception as exc:
-                errors.append("목록 렌더링 "+type(exc).__name__)
+                errors.append("목록 렌더링 "+reason(exc))
     except Exception as exc:
         raw = []
-        errors.append("목록 "+type(exc).__name__)
+        errors.append("목록 "+reason(exc))
     if platform and key:
         for offset in range(3):
             try:
                 raw += brave_links(key,url,current.date()+dt.timedelta(days=offset))
             except Exception as exc:
-                errors.append("날짜검색 "+type(exc).__name__)
+                errors.append("날짜검색 "+reason(exc))
     elif platform:
         errors.append("날짜별 검색 API 미설정; 목록/상세 날짜 확인만")
     for link,title in raw:
         try:
+            if platform and authorized(link,hosts):
+                link=detail_url(name,link)
             if authorized(link,hosts) and identity(link)!=identity(url) and re.search(pattern,link,re.I):
                 links.setdefault(identity(link),(link,title))
         except ValueError:
@@ -496,12 +636,14 @@ def source_search(src, current, platform=False, key="", limit=8, fetch=fetch_pag
             if date_in_window(job.get("validThrough"),current.date()):
                 results.append((link,job))
         except Exception as exc:
-            errors.append("상세 "+type(exc).__name__)
+            errors.append("상세 "+reason(exc))
     return results, {"source":name,"status":"부분 확인" if links or (raw and not errors) else "접근 실패" if not raw and errors else "부분 확인",
                      "links":len(links),"checked":min(len(links),limit),"dated":len(results),
                      "reason":"; ".join(dict.fromkeys(errors)) or "제한 목록/상세 샘플; 전수 아님"}
 
 def candidate(src, link, job, current, platform):
+    if job.get("_entry") is False:
+        return None
     title = norm(job.get("title"))
     jd = norm(re.sub(r"<[^>]+>"," ",str(job.get("description") or "")))
     scope = title+" "+jd
@@ -542,10 +684,46 @@ def candidate(src, link, job, current, platform):
     return [uid,company,number,title,"" if platform else link,current.date().isoformat(),
         "" if platform else str(job.get("datePosted") or ""),timestamp,parsed[0],state or "미확인",kind,
         "신입/인턴 문구 확인; 졸업·필수 자격 추가 검토","; ".join(locations),jd[:1000],"중","미확인","미확인",
-        ("보조 출처; 공식 검증 필요" if platform else "공식 구조화 상세; 자격 추가 검토")+"; "+note,
+        ("보조 출처; 공식 검증 필요" if platform else job.get("_basis","공식 구조화 상세")+"; 자격 추가 검토")+"; "+note,
         TASK+" | "+src["company"]+" | "+link]
 
-def run(sheet,current,write=False,limit=8,browser=None):
+LISTING_BASIS="공식 채용 목록 API 확인"
+
+def official_evidence(row,src,name,listings,browser):
+    """Official posting for a DB row, or AuditError with a log-safe reason."""
+    if not src:
+        raise AuditError("공식 출처 미등록 기업")
+    allowed={host(src["url"]),*src.get("hosts",[])}
+    url=str(row[4] or "")
+    note=None
+    if name in LISTINGS:
+        jobs,complete,error=listings.load(name)
+        job=listed(jobs,row,allowed|LISTINGS[name][1]|LISTINGS[name][2])
+        if job:
+            return dict(job,_basis=LISTING_BASIS,_source=job["url"])
+        note=error or ("공식 공개 목록에 없음(마감 단정 안 함)" if complete else "공식 목록 일부만 확인")
+    if not url.startswith("https://"):
+        raise AuditError(note or "공식 URL 없음")
+    if not authorized(url,allowed) or not re.search(src["detail"],url,re.I):
+        raise AuditError(note or "공식 상세 URL 형식 아님")
+    final,page=fetch_page(url,allowed)
+    job=official_detail(page,final,row,src) if identity(final)==identity(url) else None
+    if not job and browser and browser.enabled:
+        final,page=browser.render(final,allowed)
+        job=official_detail(page,final,row,src) if identity(final)==identity(url) else None
+    if not job:
+        raise AuditError(note or "공식 상세 동일성 미확인")
+    return job
+
+def verdict(stats):
+    """0 full; 2 partial; 3 rows were due but not one could be verified anywhere."""
+    if stats["complete"]:
+        return 0
+    checked=stats["official_verified"]+stats["auxiliary_verified"]
+    return 3 if stats["write_errors"] or (stats["due"] and not checked) else 2
+
+def run(sheet,current,write=False,limit=8,browser=None,listings=None):
+    listings=listings or Listings()
     rows=sheet.read(DB,"A:S")
     if not rows or rows[0]!=HEAD:
         raise RuntimeError("header mismatch")
@@ -554,32 +732,31 @@ def run(sheet,current,write=False,limit=8,browser=None):
     done=morning_done(history,current.date())
     core=json.loads((ROOT/"sources.json").read_text())
     extra=json.loads((ROOT/"deadline_official_sources.json").read_text())
-    registry={alias:s for s in core+extra for alias in [s["company"],*s.get("aliases",[])]}
+    registry={}
+    for s in core+extra:
+        listing=LISTINGS.get(s["company"])
+        for alias in [s["company"],*s.get("aliases",[]),*(listing[3] if listing else [])]:
+            for key in company_names(alias):
+                registry.setdefault(key,s)
     stats_official_registry=len(core)+len(extra)
-    stats={"db_rows":len(rows)-1,"official_registry":stats_official_registry,"due":0,"official_verified":0,"auxiliary_attempts":0,"auxiliary_verified":0,"auxiliary_date_differences":0,"patches":0,"patches_verified":0,"unverified":0,"new_candidates":0,"saved":0,"duplicates":0,"write_errors":0,"sources":[]}
+    stats={"db_rows":len(rows)-1,"official_registry":stats_official_registry,"due":0,"due_type_unconfirmed":0,"official_verified":0,"auxiliary_attempts":0,"auxiliary_verified":0,"auxiliary_date_differences":0,"auxiliary_title_differences":0,"patches":0,"patches_verified":0,"unverified":0,"official_failures":Counter(),"auxiliary_failures":Counter(),"new_candidates":0,"review_only":0,"saved":0,"duplicates":0,"write_errors":0,"sources":[]}
     for number,raw in enumerate(rows[1:],2):
         row=pad(raw)
-        if not date_in_window(row[8],current.date()) or not row[0] or not re.search(r"정규직|인턴|신입",str(row[10])) or re.search(r"계약직|어시스턴트",str(row[10])):
+        kind=str(row[10])
+        if not date_in_window(row[8],current.date()) or not row[0] or re.search(r"계약직|어시스턴트",kind):
             continue
+        # Collectors store "미확인" when the type is unclear; those deadlines still matter.
+        if not re.search(r"정규직|인턴|신입",kind):
+            if kind.strip() and "미확인" not in kind:
+                continue
+            stats["due_type_unconfirmed"]+=1
         stats["due"]+=1
-        src=registry.get(row[1])
+        src=next((registry[k] for k in sorted(company_names(row[1])) if k in registry),None)
         try:
-            if not src:
-                raise ValueError("official employer not registered")
-            allowed={host(src["url"]),*src.get("hosts",[])}
-            url=str(row[4])
-            if not authorized(url,allowed) or not re.search(src["detail"],url,re.I):
-                raise ValueError("not trusted posting URL")
-            final,page=fetch_page(url,allowed)
-            job=official_detail(page,final,row,src) if identity(final)==identity(url) else None
-            if not job and browser and browser.enabled:
-                final,page=browser.render(final,allowed)
-                job=official_detail(page,final,row,src) if identity(final)==identity(url) else None
-            if not job:
-                raise ValueError("posting identity unverified")
+            job=official_evidence(row,src,src["company"] if src else None,listings,browser)
             patch=proposed(row,job,current)
             if not patch:
-                raise ValueError("deadline and status unverified")
+                raise AuditError("공식 공고에 마감·상태 표기 없음")
             stats["official_verified"]+=1
             stats["patches"]+=bool("I" in patch or "J" in patch)
             if write:
@@ -588,18 +765,21 @@ def run(sheet,current,write=False,limit=8,browser=None):
                     stats["patches_verified"]+=1
                 except Exception:
                     stats["write_errors"]+=1
-        except Exception:
+        except Exception as exc:
             stats["unverified"]+=1
-            attempted,confirmed=revisit_auxiliary(row,browser=browser)
+            stats["official_failures"][reason(exc)]+=1
+            attempted,confirmed,failures=revisit_auxiliary(row,browser=browser,listings=listings)
+            stats["auxiliary_failures"].update(failures or ([] if confirmed else ["저장된 플랫폼 상세 링크 없음"]))
+            stats["auxiliary_title_differences"]+=any(not same_title for _,_,same_title in confirmed)
             stats["auxiliary_attempts"]+=attempted
             stats["auxiliary_verified"]+=bool(confirmed)
             # Auxiliary evidence never overwrites official date or reception state.
             old_day=int(row[8]) if isinstance(row[8],(int,float)) else None
-            differences=[(source,parsed) for source,parsed in confirmed if old_day is not None and int(parsed[0])!=old_day]
+            differences=[(source,parsed) for source,parsed,_ in confirmed if old_day is not None and int(parsed[0])!=old_day]
             stats["auxiliary_date_differences"]+=bool(differences)
             if write and confirmed:
                 try:
-                    values=", ".join(f"{name}: {(EPOCH+dt.timedelta(days=parsed[0])).date().isoformat()}" for name,parsed in confirmed)
+                    values=", ".join(f"{name}: {(EPOCH+dt.timedelta(days=parsed[0])).date().isoformat()}{'' if same_title else ' (제목 표기 다름)'}" for name,parsed,same_title in confirmed)
                     sheet.append_verified(HISTORY,"A:I",[current.strftime("%Y-%m-%d %H:%M:%S"),TASK,"보조 출처 재점검",
                         "부분 확인","공식 날짜/접수 상태 미확인","미확인",1,len(confirmed),
                         f"{row[0]} | {values}; 공식 검증 전 DB 상태 유지"])
@@ -612,21 +792,23 @@ def run(sheet,current,write=False,limit=8,browser=None):
     for src,platform in sources:
         saved=0
         try:
-            found, report=source_search(src,current,platform,os.getenv("BRAVE_SEARCH_API_KEY",""),limit,browser=browser)
+            found, report=source_search(src,current,platform,os.getenv("BRAVE_SEARCH_API_KEY",""),limit,browser=browser,listings=listings)
             report["label_only_review"]=sum(bool(j.get("labelOnly")) for _,j in found)
             for link,job in found:
                 if job.get("labelOnly"):
+                    stats["review_only"]+=1
                     continue  # qualifications/JD not complete enough to save
                 row=candidate(src,link,job,current,platform)
                 if not row:
+                    stats["review_only"]+=1
                     continue
                 stats["new_candidates"]+=1
                 if not write:
-                    stats["duplicates"]+=any(same(r,row) or link in str(pad(r)[18]) for r in rows[1:])
+                    stats["duplicates"]+=known(rows[1:],row,link,registry)
                     continue
                 try:
                     latest=sheet.read(DB,"A:S")
-                    if any(same(r,row) or link in str(pad(r)[18]) for r in latest[1:]):
+                    if known(latest[1:],row,link,registry):
                         stats["duplicates"]+=1
                     elif sheet.save(row):
                         saved+=1
@@ -635,12 +817,12 @@ def run(sheet,current,write=False,limit=8,browser=None):
                     stats["write_errors"]+=1
             report["saved"]=saved
         except Exception as exc:
-            report={"source":src["company"],"status":"실행 오류","reason":type(exc).__name__,"dated":0,"saved":saved}
+            report={"source":src["company"],"status":"실행 오류","reason":reason(exc),"dated":0,"saved":saved}
         stats["sources"].append(report)
         if write:
             try:
                 sheet.append_verified(HISTORY,"A:I",[current.strftime("%Y-%m-%d %H:%M:%S"),TASK,src["company"],
-                    report["status"],report["reason"],"부분 확인",report["dated"],report.get("checked",0),f"신규 저장·재조회 {saved}건"])
+                    report["status"],report["reason"],"전체 목록" if report["status"]=="검색 성공" else "부분 확인",report["dated"],report.get("checked",0),f"신규 저장·재조회 {saved}건"])
             except Exception:
                 stats["write_errors"]+=1
     stats["morning_skipped"]=len([s for s in core if s["company"] in done])
@@ -661,7 +843,7 @@ def integration_test(sheet):
         sheet.append_verified(name,"A:S",row)
         sheet.api.values().update(spreadsheetId=sheet.id,range=f"'{name}'!N1",valueInputOption="USER_ENTERED",body={"values":[["=1+1"]]}).execute(num_retries=0)
         snap=pad(sheet.read(name,"A1:S1")[0])
-        verified_patch(sheet,1,snap,{"I":46380,"J":"마감됨","R":"공식 테스트 근거"},tab=name)
+        verified_patch(sheet,1,snap,{"I":46380+10/24,"J":"마감됨","R":"공식 테스트 근거"},tab=name)
         if formula_row(sheet,1,name)[13]!="=1+1":
             raise RuntimeError("test formula preservation failed")
         try:
@@ -696,7 +878,7 @@ def main():
             return 0
         stats=run(sheet,dt.datetime.now(KST),args.write,args.limit,browser)
         print(json.dumps(stats,ensure_ascii=False,indent=2))
-        return 0 if stats["complete"] else 2
+        return verdict(stats)
     except Exception as exc:
         print("재점검 실패: "+db_error(exc),file=sys.stderr)
         return 1

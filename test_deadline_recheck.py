@@ -2,6 +2,7 @@ import unittest
 import datetime as dt
 from unittest.mock import patch
 from deadline_recheck import *
+import deadline_sources as ds
 
 NOW = dt.datetime(2026,12,23,12,tzinfo=KST)
 
@@ -52,8 +53,8 @@ class AuditTests(unittest.TestCase):
         def fetch(url,hosts):
             page=HTML();page.feed("<h1>소프트웨어 신입 개발자 모집</h1><p>카이트로닉스</p><dt>마감일</dt><dd>2026.12.25(금)</dd>")
             return url,page
-        attempts,confirmed=revisit_auxiliary(row,fetch)
-        self.assertEqual(attempts,1)
+        attempts,confirmed,failures=revisit_auxiliary(row,fetch)
+        self.assertEqual((attempts,failures),(1,[]))
         self.assertEqual(confirmed[0][1][0],parse_deadline("2026-12-25")[0])
         self.assertIsNone(evidence({"jobStatus":"closed"},NOW,False)[1])
     def test_preserve_precise_time_and_conflicting_evidence(self):
@@ -66,7 +67,7 @@ class AuditTests(unittest.TestCase):
         p=AuditHTML()
         p.feed("<h1>채용</h1><h2>소프트웨어 신입 개발자 모집</h2><p>카이트로닉스</p><dt>마감일</dt><dd>2026.12.25(금)</dd>")
         row=pad(["id","카이트로닉스","123","소프트웨어 신입 개발자"])
-        self.assertEqual(auxiliary_deadline(p,"https://www.jobkorea.co.kr/Recruit/GI_Read/123",row)[0],46381)
+        self.assertEqual(auxiliary_deadline(p,"https://www.jobkorea.co.kr/Recruit/GI_Read/123",row)[0][0],46381)
         self.assertEqual(platform_identity("사람인","https://m.saramin.co.kr/job-search/view?rec_idx=123&ref=x"),
                          platform_identity("사람인","https://www.saramin.co.kr/zf_user/jobs/relay/view?rec_idx=123"))
         self.assertNotEqual(platform_identity("잡코리아","https://www.jobkorea.co.kr/Recruit/GI_Read/123"),
@@ -125,6 +126,115 @@ class AuditTests(unittest.TestCase):
         f.row[8]="=TODAY()"
         with self.assertRaises(RuntimeError): verified_patch(f,2,f.row.copy(),{"I":46381})
         self.assertEqual(f.writes,2)
+
+def page_of(html):
+    p=AuditHTML();p.feed(html);return p
+
+class RepairTests(unittest.TestCase):
+    """Shapes below were copied from the live public pages/listings on 2026-12-23."""
+    def test_company_spellings(self):
+        p=page_of("<h1>카이트로닉스</h1><p>소프트웨어 신입 개발자 모집</p>")
+        for name in ("(주)카이트로닉스","㈜카이트로닉스","주식회사 카이트로닉스","카이트로닉스"):
+            self.assertTrue(company_matches(p,name),name)
+        self.assertFalse(company_matches(p,"(주)카이트"))
+        self.assertIn("sap",company_names("에스에이피(SAP)"))
+    def test_saramin_clock_and_conflicts(self):
+        p=page_of("<p>마감일 ~12/28(월) D-5 시작일 2026.12.21(월) 09:00 마감일 2026.12.28(월) 23:59</p>")
+        self.assertEqual(labeled_date(p),"2026-12-28")
+        self.assertEqual(labeled_date(p,kst=True),"2026-12-28T23:59:00+09:00")
+        self.assertEqual(labeled_date(page_of("<p>접수기간 2026.12.01 ~ 2026.12.24 18:00</p>"),True),"2026-12-24T18:00:00+09:00")
+        self.assertIsNone(labeled_date(page_of("<p>마감일 2026.12.24 마감일 2026.12.25</p>")))
+        self.assertEqual(labeled_date(page_of("<p>마감일 2026.12.24 14 시작</p>"),True),"2026-12-24")
+    def test_auxiliary_keeps_reworded_title_but_not_other_employer(self):
+        row=pad(["id","(주)앰진","1","백엔드 개발자"])
+        row[18]="https://www.saramin.co.kr/zf_user/jobs/relay/view?rec_idx=55889240"
+        asked=[]
+        def fetch(url,hosts):
+            asked.append(url)
+            return url,page_of("<h1>(주)앰진 백엔드 신입·경력 채용공고</h1><p>마감일 2026.12.28(월) 23:59</p>")
+        attempts,confirmed,failures=revisit_auxiliary(row,fetch)
+        self.assertEqual(asked,["https://m.saramin.co.kr/job-search/view?rec_idx=55889240"])
+        self.assertEqual((len(confirmed),confirmed[0][2],failures),(1,False,[]))
+        row[1]="다른회사"
+        self.assertEqual(revisit_auxiliary(row,fetch)[1:],([],["사람인: 기업명 불일치"]))
+        def denied(url,hosts): raise urllib.error.HTTPError(url,403,"x",{},None)
+        self.assertEqual(revisit_auxiliary(row,denied)[2],["사람인: HTTP 403"])
+    NAVER={"annoId":30005851,"sysCompanyCdNm":"NAVER CLOUD","annoSubject":"[NAVER CLOUD] 실시간 음성 대화 모델 기술 연구 (체험형 인턴)",
+           "entTypeCdNm":"신입","empTypeCdNm":"인턴","staYmdTime":"2026.12.21 10:00:00","endYmdTime":"2026.12.24 18:00:00","stateCdNm":"채용진행중(게시/마감후미노출)"}
+    def test_naver_paging_and_affiliate(self):
+        other=dict(self.NAVER,annoId=2,sysCompanyCdNm="NAVER")
+        pages={0:[self.NAVER],10:[other]}
+        def get(url):
+            first=int(u.parse_qs(u.urlsplit(url).query)["firstIndex"][0])
+            return {"result":"Y","list":pages.get(first,[]),"totalSize":2}
+        jobs,complete=LISTINGS["네이버클라우드"][0](get,"네이버클라우드")
+        self.assertTrue(complete)
+        self.assertEqual([j["_id"] for j in jobs],["30005851"])
+        self.assertEqual(jobs[0]["validThrough"],"2026-12-24T18:00:00+09:00")
+        short=lambda url:{"list":[self.NAVER],"totalSize":5}
+        self.assertFalse(LISTINGS["네이버클라우드"][0](short,"네이버클라우드")[1])
+    def test_official_listing_updates_row_without_url(self):
+        listings=Listings(lambda url,hosts:{"list":[self.NAVER],"totalSize":1})
+        src={"company":"네이버클라우드","url":"https://recruit.navercloudcorp.com/rcrt/list.do","detail":"/rcrt/view"}
+        row=pad(["id","네이버클라우드","","실시간 음성 대화 모델 기술 연구 (체험형 인턴)"]);row[8]=46379;row[9]="미확인"
+        job=official_evidence(row,src,"네이버클라우드",listings,None)
+        changes=proposed(row,job,NOW)
+        self.assertEqual(changes["J"],"접수 중")
+        self.assertAlmostEqual(changes["I"],46380.75)
+        self.assertIn("annoId=30005851",changes["S"])
+        row[3]="없는 공고"
+        with self.assertRaisesRegex(AuditError,"목록에 없음"): official_evidence(row,src,"네이버클라우드",listings,None)
+        found,report=source_search(src,NOW,listings=listings)
+        self.assertEqual((len(found),report["status"]),(1,"검색 성공"))
+        self.assertIsNotNone(candidate(src,found[0][0],found[0][1],NOW,False))
+    def test_listing_match_is_strict(self):
+        jobs=[ds.posting(5464,"Backend","https://example.org/1","A",None),ds.posting(54,"Backend","https://example.org/2","A",None)]
+        row=pad(["id","A","","Backend","https://example.org/jobs/?gh_jid=54"])
+        self.assertEqual(listed(jobs,row,{"example.org"})["_id"],"54")
+        row[4]=""
+        self.assertIsNone(listed(jobs,row,{"example.org"}))
+    def test_other_listing_shapes(self):
+        def wrap(name,data): return LISTINGS[name][0](lambda url:data,name)
+        jobs,ok=wrap("카카오",{"jobList":[{"realId":"P-1","jobOfferTitle":"보안 (경력)","endDate":None,"closeFlag":False,"statusCode":"PROGRESS"}],"totalJobCount":1})
+        self.assertEqual((ok,jobs[0]["jobStatus"],jobs[0]["_entry"],jobs[0]["validThrough"]),(True,"open",False,None))
+        jobs,ok=wrap("우아한형제들",{"data":{"totalSize":1,"list":[{"recruitNumber":"R1","recruitName":"x","recruitEndDate":"9999-12-31 00:00:00","isUnlimitedEndDate":True,"careerRestrictionMinYears":5}]}})
+        self.assertEqual((ok,jobs[0]["validThrough"],jobs[0]["_entry"]),(True,None,False))
+        jobs,ok=wrap("토스",{"success":[{"id":1,"title":"x","absolute_url":"https://toss.im/career/job-detail?gh_jid=1","location":{"name":"Seoul"},"metadata":[
+            {"name":"(채용홈페이지) 커리어페이지 채용공고 클로징 일자 (…)","value":"2026-12-24"},{"name":"(채용홈페이지) 커리어페이지 채용공고 클로징 시각 (…)","value":"18:00"}]}]})
+        self.assertEqual(jobs[0]["validThrough"],"2026-12-24T18:00:00+09:00")
+        jobs,ok=wrap("라인플러스",{"result":{"data":{"allStrapiJobs":{"totalCount":2,"edges":[{"node":{"publish":True,"is_public":True,"strapiId":3,"title":"t","end_date":"2027-01-14T14:59:00.000Z","companies":[{"name":"LINE Plus"}],"cities":[{"name":"Bundang"}]}}]}}}})
+        self.assertEqual((ok,len(jobs)),(False,1))
+        jobs,ok=wrap("점핏",{"result":{"totalCount":1,"positions":[{"id":9,"title":"백엔드","companyName":"와이톤","newcomer":False,"locations":"서울 강남구","closedAt":"2026-12-23T23:59:59"}]}})
+        self.assertEqual((ok,jobs[0]["_entry"]),(True,False))
+        with self.assertRaises(ds.ListingError): wrap("카카오",{"error":1})
+    def test_listing_failure_is_isolated_and_loaded_once(self):
+        calls=[]
+        def broken(url,hosts): calls.append(url); raise urllib.error.HTTPError(url,403,"x",{},None)
+        l=Listings(broken)
+        self.assertEqual(l.load("토스"),([],False,"목록 API HTTP 403")); l.load("토스")
+        self.assertEqual(len(calls),1)
+    def test_float_readback_and_date_text(self):
+        self.assertTrue(close(46380.75,46380.750000001)); self.assertFalse(close(46380.75,46380.76)); self.assertFalse(close("",0))
+        self.assertTrue(date_in_window("2026.12.24 18:00",NOW.date())); self.assertFalse(date_in_window("미공개",NOW.date()))
+    def test_verdict(self):
+        base=dict(complete=False,official_verified=0,auxiliary_verified=0,write_errors=0,due=9)
+        self.assertEqual(verdict(base),3)
+        self.assertEqual(verdict(dict(base,auxiliary_verified=1)),2)
+        self.assertEqual(verdict(dict(base,auxiliary_verified=1,write_errors=1)),3)
+        self.assertEqual(verdict(dict(base,due=0)),2)
+    def test_run_read_only_end_to_end(self):
+        row=pad(["id","NAVER Cloud","","실시간 음성 대화 모델 기술 연구 (체험형 인턴)"]);row[8]=46379;row[10]="미확인"
+        class Fake:
+            def read(self,tab,range_): return [HEAD,row] if tab==DB else []
+        def fetch(url,hosts): raise urllib.error.URLError("offline")
+        l=Listings(lambda url,hosts:{"list":[self.NAVER],"totalSize":1})
+        with patch("deadline_recheck.fetch_page",fetch), patch.dict(source_search.__kwdefaults__ or {},{}):
+            old=source_search.__defaults__; source_search.__defaults__=tuple(fetch if d is fetch_page or getattr(d,"__name__","")=="fetch_page" else d for d in old)
+            try: stats=run(Fake(),NOW,listings=l)
+            finally: source_search.__defaults__=old
+        self.assertEqual((stats["due"],stats["due_type_unconfirmed"],stats["official_verified"],stats["patches"],stats["patches_verified"]),(1,1,1,1,0))
+        self.assertEqual((stats["new_candidates"],stats["duplicates"]),(1,1))
+        json.dumps(stats,ensure_ascii=False)
 
 if __name__=="__main__":
     unittest.main()

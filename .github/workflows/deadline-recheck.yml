@@ -4,6 +4,7 @@ on:
     branches: [feature/deadline-recheck]
     paths:
       - deadline_recheck.py
+      - deadline_sources.py
       - test_deadline_recheck.py
       - deadline_official_sources.json
       - .github/workflows/deadline-recheck.yml
@@ -51,4 +52,12 @@ jobs:
           if [[ "$EVENT_NAME" == "workflow_dispatch" && "$MANUAL_WRITE" == "true" ]] || [[ "$EVENT_NAME" == "schedule" && "$ENABLE_DEADLINE_RECHECK" == "true" ]]; then
             args+=(--write)
           fi
-          python deadline_recheck.py "${args[@]}"
+          code=0
+          python deadline_recheck.py "${args[@]}" | tee result.json || code=$?
+          { echo '```json'; cat result.json; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          # 2 = partial coverage: visible warning. 1 = fatal, 3 = nothing verified or write error: fail.
+          if [[ "$code" == 2 ]]; then
+            echo "::warning title=부분 완료::일부 공고 또는 출처를 확인하지 못했습니다. 실행 요약을 확인하세요."
+          else
+            exit "$code"
+          fi

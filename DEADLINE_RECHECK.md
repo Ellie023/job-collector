@@ -27,8 +27,8 @@ Do not enable parallel production writers before verifying results.
   further review; shared portals require exact employer name. No claim of
   exhaustive discovery. Source history is appended and reread; morning coverage
   rows are not overwritten. Public Actions logs contain counts only.
-- Exit 2 = partial coverage or unverified evidence/write; exit 1 = fatal DB
-  error. An incomplete run is intentionally not reported as full success.
+- Exit codes are listed under "2026-12-23 repair". An incomplete run is never
+  reported as full success.
 - Current implementation uses JSON-LD detail evidence and bounded HTML lists;
   site-specific non-JSON-LD/JS adapters, non-core employer verification registry,
   exact graduation rules and complete pagination require additional validation.
@@ -36,8 +36,7 @@ Do not enable parallel production writers before verifying results.
 ## Existing rows without official URL
 
 Exact public detail links recorded in S (including mobile Saramin) are revisited
-independently. Employer/title/URL identity and structured or explicit labelled
-deadline must match. Confirmed auxiliary dates and differences are counted; in
+independently. Posting ID and employer must match. Confirmed auxiliary dates and differences are counted; in
 write mode they are appended to history, not applied to official date or status.
 A date-only repeat does not erase an existing precise time. Contradictory official
 date/status evidence is flagged without changing either field.
@@ -65,3 +64,21 @@ not a direct official posting. Unknown employer domains and ambiguous dates rema
 unverified. No exhaustive search claim: date-based search across all platforms
 requires an authorized search API subscription (optional BRAVE_SEARCH_API_KEY).
 Never paste a key in a public PR or workflow log.
+
+## 2026-12-23 repair
+
+- Official evidence for NAVER, NAVER Cloud, Kakao, LINE Plus, Woowa Brothers, Toss, Daangn
+  and Coupang comes from the public JSON listing their own career site loads
+  (`deadline_sources.py`). A source is `검색 성공` only when the number of received
+  records equals the total the listing declares. Kakao and Woowa cover technical roles only.
+  These endpoints are undocumented: a shape change is reported and falls back to HTML.
+- Rows without an official URL are matched by posting ID, else by a unique exact title.
+  Absence from a listing is reported and never treated as closed.
+- Naive times on these Korean employers' own listings are KST. Elsewhere the rule above stands.
+- Saved platform links: posting ID and employer must match. `(주)`, `㈜`, `주식회사` and
+  parenthesised spellings are equivalent. A reworded title is recorded, not rejected;
+  this evidence is still history-only.
+- Rows whose employment type is `미확인` or blank are now rechecked.
+- Failure reasons are counted (`official_failures`, `auxiliary_failures`) without employers or URLs.
+- Exit codes: 0 full, 1 fatal, 2 partial, 3 rows were due but none verified, or a write failed.
+  The workflow shows 2 as a warning and fails on 1 and 3.
