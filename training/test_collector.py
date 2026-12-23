@@ -1,5 +1,5 @@
 import unittest, urllib.error
-from training.collector import extract, visit, collect
+from training.collector import extract, visit, collect, retry_fetch
 
 class CollectorTests(unittest.TestCase):
     def test_scope_and_links(self):
@@ -22,6 +22,49 @@ class CollectorTests(unittest.TestCase):
         r=visit("https://example.com",lambda u:"<p>반도체 교육 모집마감 2026.12.24</p>")
         self.assertIn("모집마감",r["evidence"][0])
         self.assertNotIn("open",r)
+    def test_transient_retry(self):
+        calls=[]
+        def getter(u):
+            calls.append(u)
+            if len(calls)==1: raise urllib.error.HTTPError(u,503,"unavailable",None,None)
+            return "ok"
+        self.assertEqual(retry_fetch("https://example.com",getter,sleep=lambda _:None),"ok")
+        self.assertEqual(len(calls),2)
+    def test_forbidden_not_retried(self):
+        calls=[]
+        def getter(u):
+            calls.append(u)
+            raise urllib.error.HTTPError(u,403,"forbidden",None,None)
+        with self.assertRaises(urllib.error.HTTPError):
+            retry_fetch("https://example.com",getter,sleep=lambda _:None)
+        self.assertEqual(len(calls),1)
+    def test_forbidden_no_browser_bypass(self):
+        def bad(u): raise urllib.error.HTTPError(u,403,"forbidden",None,None)
+        def browser(u): self.fail("browser must not run after forbidden")
+        r=visit("https://example.com",bad,browser)
+        self.assertEqual(r["http_status"],403)
+    def test_browser_error_does_not_hide_http_status(self):
+        def bad(u): raise urllib.error.HTTPError(u,503,"unavailable",None,None)
+        def browser(u): raise TimeoutError()
+        r=visit("https://example.com",bad,browser)
+        self.assertEqual(r["http_status"],503)
+        self.assertEqual(len(r["attempt_errors"]),2)
+    def test_fallback_not_primary(self):
+        def getter(u):
+            if u.endswith("/portal"): raise urllib.error.HTTPError(u,503,"unavailable",None,None)
+            return "<p>일경험 모집 2027.1.15 개발 프로젝트</p>"
+        primary="https://example.com/portal"; alternate="https://example.com/operator"
+        r=collect({"id":"t","kind":"experience","urls":[primary,alternate],
+            "url_roles":{alternate:"operator_fallback"}},getter)
+        self.assertEqual(r["primary_status"],"unverified")
+        self.assertEqual(r["primary_gaps"],[primary])
+        self.assertGreater(r["fallback_evidence"],0)
+    def test_identity_not_primary(self):
+        url="https://example.com/identity"
+        r=collect({"id":"t","kind":"semiconductor","urls":[url],
+            "url_roles":{url:"identity_only"}},lambda u:"<p>반도체 교육 모집 2027.1.15</p>")
+        self.assertEqual(r["primary_status"],"unverified")
+        self.assertEqual(r["fallback_evidence"],0)
     def test_source_groups(self):
         import json
         from training.collector import SOURCES
