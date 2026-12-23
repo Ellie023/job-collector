@@ -32,3 +32,12 @@ Do not enable parallel production writers before verifying results.
 - Current implementation uses JSON-LD detail evidence and bounded HTML lists;
   site-specific non-JSON-LD/JS adapters, non-core employer verification registry,
   exact graduation rules and complete pagination require additional validation.
+
+## Existing rows without official URL
+
+Exact public detail links recorded in S (including mobile Saramin) are revisited
+independently. Employer/title/URL identity and structured or explicit labelled
+deadline must match. Confirmed auxiliary dates and differences are counted; in
+write mode they are appended to history, not applied to official date or status.
+A date-only repeat does not erase an existing precise time. Contradictory official
+date/status evidence is flagged without changing either field.
