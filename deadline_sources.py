@@ -66,6 +66,17 @@ def paged(load, step=1, start=0):
             break
         cursor += step
         time.sleep(.2)
+    # A popularity-sorted listing shifts while it is read; sweep once more for the few missed.
+    if total and .8 * total <= len(seen) < total:
+        cursor, received = start, 0
+        for _ in range(MAX_PAGES):
+            records, total = load(cursor)
+            seen.update((k, v) for k, v in records if k not in seen)
+            received += len(records)
+            if not records or len(seen) >= total or received >= total:
+                break
+            cursor += step
+            time.sleep(.2)
     return list(seen.values()), total is not None and len(seen) == total
 
 

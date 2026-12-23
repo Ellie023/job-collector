@@ -87,3 +87,5 @@ Never paste a key in a public PR or workflow log.
   (`사람인 입사지원`, `잡코리아 즉시지원`), so no official posting is missing and the row is not
   counted as unverified. `platform_closed`: the board says the posting is closed. Both are
   reported and written to history only; the DB deadline and reception state stay untouched.
+- Jasoseol's served page shows 23:59 KST as 14:59 (UTC); that exact time is read as 23:59.
+- Dropped connections are retried once. HTTP refusals (403, 404) are never retried.

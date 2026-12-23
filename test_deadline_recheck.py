@@ -216,6 +216,35 @@ class RepairTests(unittest.TestCase):
     def test_float_readback_and_date_text(self):
         self.assertTrue(close(46380.75,46380.750000001)); self.assertFalse(close(46380.75,46380.76)); self.assertFalse(close("",0))
         self.assertTrue(date_in_window("2026.12.24 18:00",NOW.date())); self.assertFalse(date_in_window("미공개",NOW.date()))
+    def test_jasoseol_utc_clock(self):
+        row=pad(["id","인하공업전문대학","107646","전산/IT(신입)"])
+        p=page_of("<h1>인하공업전문대학</h1><p>접수기간 2026년 12월 10일 15:00 ~ 2026년 12월 31일 14:59</p>")
+        self.assertAlmostEqual(auxiliary_deadline(p,"https://jasoseol.com/recruit/107646",row)[0][0],46387+1439/1440,5)
+        self.assertAlmostEqual(auxiliary_deadline(p,"https://www.catch.co.kr/NCS/RecruitInfoDetails/1",row)[0][0],46387+899/1440,5)
+        self.assertEqual(jasoseol_kst("2026-12-31T18:00:00+09:00"),"2026-12-31T18:00:00+09:00")
+    def test_retry_only_for_dropped_connection(self):
+        calls=[]
+        class Opener:
+            def __init__(self,exc): self.exc=exc
+            def open(self,r,timeout):
+                calls.append(1)
+                if len(calls)==1: raise self.exc
+                return "ok"
+        with patch("deadline_recheck.time.sleep"):
+            self.assertEqual(open_url(Opener(urllib.error.URLError("reset")),None,1),"ok")
+            calls.clear()
+            with self.assertRaises(urllib.error.HTTPError): open_url(Opener(urllib.error.HTTPError("x",403,"x",{},None)),None,1)
+            self.assertEqual(len(calls),1)
+    def test_shifting_listing_is_swept_again(self):
+        sweeps=[{1:"abcd",2:"defg",3:"ij"},{1:"abcd",2:"efgh",3:"ij"}]
+        state={"n":0}
+        def load(page):
+            data=sweeps[state["n"]//3]; state["n"]+=1
+            return [(c,c) for c in data.get(page,"")],10
+        with patch("deadline_sources.time.sleep"): records,complete=ds.paged(load,start=1)
+        self.assertTrue(complete); self.assertEqual("".join(sorted(records)),"abcdefghij")
+    def test_wanted_closed_phrase(self):
+        self.assertTrue(posting_closed(page_of("<p>해당 공고는 마감된 공고입니다.</p>")))
     def test_mixed_employment_types_are_rechecked(self):
         for kind in ("정규직/계약직 병기","정규직/계약직/인턴 병기(확정 미확인)","정규직(전환 평가기간 3개월 계약직)","신입 공채"):
             self.assertEqual(due_kind(kind),(True,False),kind)

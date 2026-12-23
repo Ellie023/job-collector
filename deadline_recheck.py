@@ -11,6 +11,7 @@ import secrets
 import urllib.error
 import urllib.parse as u
 import urllib.request as req
+import time
 from collections import Counter
 from pathlib import Path
 from collector import (DB, COVER, HISTORY, HEAD, KST, HTML, ROOT, Sheet, TECH,
@@ -25,7 +26,7 @@ PLATFORMS = [
     ("자소설닷컴", "https://jasoseol.com/recruit", r"/(?:recruit|recruitment)/\d+"),
     ("원티드", "https://www.wanted.co.kr/wdlist", r"/wd/\d+"),
     ("슈퍼루키", "https://www.superookie.com/jobs", r"/jobs/[\w-]+"),
-    ("링커리어", "https://linkareer.com/activity", r"/activity/\d+"),
+    ("링커리어", "https://linkareer.com/list/recruit", r"/activity/\d+"),
     ("캐치", "https://www.catch.co.kr/NCS/RecruitSearch", r"/NCS/RecruitInfoDetails/\d+"),
     ("점핏", "https://jumpit.saramin.co.kr/positions", r"/position/\d+"),
     ("잡알리오", "https://job.alio.go.kr/recruit.do", r"/(?:recruitview|recruitView)\.do"),
@@ -118,6 +119,16 @@ class Redirect(req.HTTPRedirectHandler):
             raise AuditError("허용되지 않은 리디렉션")
         return super().redirect_request(request, fp, code, msg, headers, newurl)
 
+def open_url(opener, request, timeout):
+    """One retry for a dropped connection. An HTTP answer (403, 404 ...) is final."""
+    try:
+        return opener.open(request, timeout=timeout)
+    except urllib.error.HTTPError:
+        raise
+    except (urllib.error.URLError, ConnectionError, TimeoutError):
+        time.sleep(2)
+        return opener.open(request, timeout=timeout)
+
 def fetch_page(url, allowed):
     if not authorized(url, allowed):
         raise AuditError("허용되지 않은 호스트")
@@ -125,7 +136,7 @@ def fetch_page(url, allowed):
     p = u.urlsplit(url)
     url = u.urlunsplit((p.scheme,p.netloc,u.quote(p.path,safe="/%:@!$&'()*+,;=-._~"),u.quote(p.query,safe="=&%:+;/?@,-._~"),""))
     request = req.Request(url, headers={"User-Agent":"CareerMonitor/1.0", "Accept":"text/html"})
-    with opener.open(request, timeout=12) as response:
+    with open_url(opener,request,12) as response:
         final = response.geturl()
         if not authorized(final, allowed):
             raise AuditError("허용되지 않은 최종 주소")
@@ -140,7 +151,7 @@ def fetch_json(url, allowed):
     if not authorized(url, allowed):
         raise AuditError("허용되지 않은 호스트")
     request = req.Request(url, headers={"User-Agent":"CareerMonitor/1.0", "Accept":"application/json"})
-    with req.build_opener(Redirect(allowed)).open(request, timeout=20) as response:
+    with open_url(req.build_opener(Redirect(allowed)),request,20) as response:
         data = response.read(MAX_JSON+1)
     if len(data) > MAX_JSON:
         raise AuditError("응답 크기 초과")
@@ -179,7 +190,7 @@ class BrowserFallback:
             from playwright.sync_api import sync_playwright
             self.runtime=sync_playwright().start()
             self.browser=self.runtime.chromium.launch(headless=True)
-        context=self.browser.new_context()
+        context=self.browser.new_context(locale="ko-KR",timezone_id="Asia/Seoul")
         page=context.new_page()
         def route_request(route):
             request=route.request
@@ -471,7 +482,12 @@ def platform_only(page):
             and not any(re.search(r"홈페이지|이메일|e-?mail|우편|방문|전화|팩스|URL",r,re.I) for r in routes))
 
 def posting_closed(page):
-    return "본 채용정보는 마감되었습니다" in norm(" ".join(page.body))
+    body=norm(" ".join(page.body))
+    return any(text in body for text in ("본 채용정보는 마감되었습니다","해당 공고는 마감된 공고입니다"))
+
+def jasoseol_kst(value):
+    """Jasoseol's served page prints 23:59 KST as 14:59 (UTC). Only that exact case is corrected."""
+    return re.sub(r"T14:59:00\+09:00$","T23:59:00+09:00",value) if value else value
 
 def due_kind(kind):
     """(recheck?, type unconfirmed?). '정규직/계약직 병기' is still a regular-hire candidate."""
@@ -495,7 +511,7 @@ def auxiliary_deadline(page,url,row):
     if not (company_names(name)&company_names(row[1])) and not company_matches(page,row[1]):
         raise AuditError("기업명 불일치")
     same_title=heading_matches(page,row[3]) or bool(job and normalized_title(job.get("title"))==normalized_title(str(row[3])))
-    parsed=(parse_deadline(job.get("validThrough")) if job else None) or parse_deadline(labeled_date(page,kst=True))
+    parsed=(parse_deadline(job.get("validThrough")) if job else None) or parse_deadline(jasoseol_kst(labeled_date(page,kst=True)) if host(url).endswith("jasoseol.com") else labeled_date(page,kst=True))
     if not parsed:
         raise AuditError("마감일 표기 없음")
     return parsed,same_title,platform_only(page),posting_closed(page)
