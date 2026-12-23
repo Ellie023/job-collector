@@ -1,8 +1,8 @@
 name: Weekday deep job collection
 on:
   push:
-    branches: ['feature/weekday-deep']
-    paths: ['deep_collector.py', 'deep_sources.json', 'tests/test_deep_collector.py', '.github/workflows/deep-collect.yml']
+    branches: ['feature/weekday-deep', 'fix/weekday-source-coverage']
+    paths: ['deep_collector.py', 'deep_adapters.py', 'deep_sources.json', 'tests/test_deep_collector.py', 'tests/test_deep_adapters.py', '.github/workflows/deep-collect.yml']
   workflow_dispatch:
     inputs:
       day:
@@ -25,6 +25,30 @@ concurrency:
   group: core-job-collector
   cancel-in-progress: false
 jobs:
+  source-audit:
+    # Read-only listing check of all sources from the runner's own network. No secrets.
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        day: [mon, tue, wed, thu, fri]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements.txt
+      - run: python -m unittest discover -s tests -v
+      - run: playwright install --with-deps chromium
+      - run: python deep_collector.py --audit --day ${{ matrix.day }} --browser --report audit.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: weekday-audit-${{ matrix.day }}
+          path: audit.json
+          if-no-files-found: warn
   source-smoke:
     if: github.event_name == 'push'
     runs-on: ubuntu-latest

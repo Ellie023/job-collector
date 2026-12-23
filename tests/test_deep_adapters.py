@@ -1,0 +1,148 @@
+import json
+import os
+import threading
+import unittest
+import urllib.parse
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from types import SimpleNamespace
+from unittest.mock import patch
+import deep_adapters as a
+import deep_collector as d
+
+SOURCES = json.loads((d.ROOT/"deep_sources.json").read_text())
+def src(name): return next(s for s in SOURCES if s["company"] == name)
+def args(**k): return SimpleNamespace(**{"max_details": 100, "max_pages": 3, "browser": False, **k})
+def reader(fn):
+    calls = []
+    def read(url, accept="", timeout=0, limit=0, body=None):
+        calls.append((url, body)); return json.dumps(fn(url, body)), url
+    read.calls = calls; return read
+def query(url): return dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(url).query))
+
+
+class AdapterTests(unittest.TestCase):
+    def test_config_is_consistent(self):
+        for s in SOURCES:
+            if "api" in s: self.assertIn(s["api"]["type"], a.ADAPTERS)
+            self.assertFalse("api" in s and "greenhouse" in s)
+
+    def test_amazon_pages_and_qualifications(self):
+        def job(i, basic): return {"id_icims": str(i), "job_path": f"/en/jobs/{i}/x", "title": "Cloud Support Engineer", "country_code": "KOR",
+            "normalized_location": "Seoul, KOR", "posted_date": "November 3, 2026", "description": "Linux network", "basic_qualifications": basic,
+            "preferred_qualifications": "- 5+ years of cloud experience"}
+        jobs = [job(1, "- 2+ years of support experience<br/>- Linux"), job(2, "- Bachelor degree<br/>- Linux")]
+        read = reader(lambda u, b: {"hits": 2, "jobs": jobs[int(query(u)["offset"]):][:1]})
+        items, complete = a.fetch(src("AWS 한국"), read)
+        self.assertTrue(complete); self.assertEqual(len(items), 2); self.assertEqual(items[0][2]["posted"], "2026-11-03")
+        rows = [d.row_for(src("AWS 한국"), u, t, **i)[0] for u, t, i in items]
+        self.assertIsNone(rows[0]); self.assertIsNotNone(rows[1])  # preferred years do not exclude
+        self.assertFalse(a.fetch(src("AWS 한국"), reader(lambda u, b: {"hits": 3, "jobs": jobs[int(query(u)["offset"]):]}))[1])
+
+    def test_pcsx_overlapping_pages(self):
+        def pos(i): return {"id": i, "name": "Software Engineer", "locations": ["Korea, Seoul"], "standardizedLocations": ["Seoul, KR"], "postedTs": 1794441600, "positionUrl": f"/careers/job/{i}", "displayJobId": str(i)}
+        read = reader(lambda u, b: {"data": {"count": 5, "positions": [pos(i) for i in range(5)][int(query(u)["start"]):][:2]}})
+        items, complete = a.fetch(src("Qualcomm"), read)
+        self.assertTrue(complete); self.assertEqual(len(items), 5)
+        self.assertEqual(items[0][0], "https://careers.qualcomm.com/careers/job/0")
+        # A server that repeats page 1 ends the loop and is not complete.
+        self.assertFalse(a.fetch(src("Qualcomm"), reader(lambda u, b: {"data": {"count": 5, "positions": [pos(0)]}}))[1])
+
+    def test_workday_facet_total_and_detail(self):
+        facets = [{"facetParameter": "locationMainGroup", "values": [
+            {"facetParameter": "locations", "values": [{"descriptor": "Korea, Seoul", "id": "s"}]},
+            {"facetParameter": "locationHierarchy1", "values": [{"descriptor": "Japan", "id": "j"}, {"descriptor": "Korea, Republic of", "id": "k"}]}]}]
+        self.assertEqual(a.korea_facet(facets), ("locationHierarchy1", ["k"]))
+        def serve(u, body):
+            if "/job/" in u: return {"jobPostingInfo": {"title": "x", "jobDescription": "<p>Build cloud servers</p>", "startDate": "2026-12-01", "jobReqId": "R1"}}
+            if not body["appliedFacets"]: return {"total": 900, "jobPostings": [], "facets": facets}
+            o = body["offset"]
+            return {"total": 21 if o == 0 else 0, "jobPostings": [{"title": "Cloud Engineer Intern", "externalPath": f"/job/Seoul/x_{i}", "locationsText": "2 Locations"} for i in range(21)][o:o+20]}
+        read = reader(serve); items, complete = a.fetch(src("NVIDIA"), read)
+        self.assertTrue(complete); self.assertEqual(len(items), 21)
+        self.assertEqual(read.calls[1][1]["appliedFacets"], {"locationHierarchy1": ["k"]})
+        with patch.object(d, "read_http", read):
+            r = d.collect_source(src("NVIDIA"), args())
+        self.assertEqual((r["status"], r["found"], r["details"]), ("검색 성공", 21, 21))
+        with self.assertRaises(a.SchemaError): a.fetch(src("NVIDIA"), reader(lambda u, b: {"total": 9, "jobPostings": [], "facets": []}))
+
+    def test_jumpit_loads_own_detail_only_for_plausible(self):
+        def pos(i, title, co): return {"id": i, "title": title, "companyName": co, "locations": ["서울 강남구"], "alwaysOpen": i == 1, "closedAt": "2099-01-21T23:59:59"}
+        ps = [pos(1, "백엔드 개발자(신입)", "가회사"), pos(2, "프론트엔드 개발자", "나회사"), pos(3, "서버 개발자", "다회사")]
+        def serve(u, b):
+            if "/position/" in u:
+                i = u.rsplit("/", 1)[1]
+                return {"result": {"responsibilities": "서버 개발 " + i, "qualifications": "3년 이상의 서버 개발 경험" if i == "3" else "경력 무관", "location": None}}
+            return {"result": {"totalCount": 3, "positions": ps[(int(query(u)["page"])-1)*2:][:2]}}
+        read = reader(serve)
+        with patch.object(d, "read_http", read): r = d.collect_source(src("점핏"), args())
+        self.assertEqual(r["status"], "검색 성공"); self.assertEqual([c[1] for c in r["candidates"]], ["가회사"])
+        row = r["candidates"][0]
+        self.assertEqual((row[4], row[8], row[12]), ("", "수시", "서울 강남구")); self.assertIn("jumpit.saramin.co.kr/position/1", row[18])
+        self.assertFalse(any(u.endswith("/position/2") for u, _ in read.calls))
+
+    def test_ashby(self):
+        j = {"id": "1", "title": "Software Engineer Intern", "jobUrl": "https://jobs.ashbyhq.com/snowflake/1", "location": "Berlin", "secondaryLocations": [{"location": "Seoul, South Korea"}], "descriptionPlain": "server"}
+        items, complete = a.fetch(src("Snowflake"), reader(lambda u, b: {"jobs": [j, {**j, "isListed": False}]}))
+        self.assertTrue(complete); self.assertEqual(len(items), 1); self.assertIn("Seoul", items[0][2]["location"])
+        self.assertEqual(a.fetch(src("Snowflake"), reader(lambda u, b: {"jobs": []})), ([], False))
+
+
+class ListingTests(unittest.TestCase):
+    def page(self, ids, body=""):
+        h = d.ListingHTML("https://linkareer.com/"); h.final = "x"
+        h.feed(body + "".join(f'<a href="/activity/{i}">서버 개발 {i}</a>' for i in ids)); return h
+
+    def test_numbered_pages_end_rules(self):
+        s = src("링커리어"); n = lambda u: int(query(u).get("page", 1))
+        with patch.object(d.time, "sleep"):
+            with patch.object(d, "get_page", lambda u: self.page({1: [100, 101], 2: [102]}.get(n(u), []))):
+                items, complete, errors, _ = d.source_listing(s, args()); self.assertEqual((len(items), complete, errors), (3, True, []))
+            with patch.object(d, "get_page", lambda u: self.page([100, 101])):
+                items, complete, *_ = d.source_listing(s, args()); self.assertEqual((len(items), complete), (2, False))
+            with patch.object(d, "get_page", lambda u: self.page([100 + n(u)])):
+                items, complete, *_ = d.source_listing(s, args()); self.assertEqual((len(items), complete), (15, False))
+
+    def test_explicit_empty_only(self):
+        s = src("카카오뱅크")
+        def page(b):
+            h = d.ListingHTML(s["url"]); h.feed(b); h.final = "x"; return h
+        talent = '<a href="/jobs/203574">인재풀 등록하기</a>'
+        with patch.object(d, "get_page", return_value=page("채용 중인 공고가 없습니다." + talent)):
+            r = d.collect_source(s, args()); self.assertEqual((r["status"], r["found"]), ("검색 성공", 0))
+        with patch.object(d, "get_page", return_value=page("")):
+            r = d.collect_source(s, args()); self.assertEqual((r["status"], r["found"]), ("부분 확인", "미확인"))
+
+    def test_korean_experience_order(self):
+        m = src("크래프톤"); row = lambda t, x: d.row_for(m, "https://job-boards.greenhouse.io/krafton/jobs/1", t, x, location="Seoul")[0]
+        self.assertIsNone(row("Backend Engineer", "자격요건\n3년 이상의 백엔드 개발 경험"))
+        self.assertIsNone(row("AI Platform Engineer (5년 이상)", "server"))
+        self.assertIsNotNone(row("Backend Engineer", "자격요건\n신입 또는 3년 이상의 개발 경력"))
+        self.assertIsNotNone(row("Backend Engineer", "자격요건\n서버 개발\n우대사항\n3년 이상의 개발 경험"))
+
+    def test_api_failure_falls_back_and_stays_partial(self):
+        s = src("센드버드"); h = d.ListingHTML(s["url"]); h.final = "x"
+        h.feed('<a href="/careers?gh_jid=82766">Backend Engineer</a>')
+        with patch.object(d, "greenhouse_jobs", side_effect=RuntimeError("x")), patch.object(d, "get_page", return_value=h):
+            items, complete, errors, loaded = d.source_listing(s, args())
+        self.assertEqual((len(items), complete, loaded), (1, False, True)); self.assertTrue(errors)
+
+
+@unittest.skipUnless(os.getenv("CHROMIUM_PATH"), "real browser test; set CHROMIUM_PATH")
+class BrowserTests(unittest.TestCase):
+    def test_script_rendered_numbered_pager(self):
+        html = """<meta charset=utf-8><div id=l></div><a href="#" onclick="go(1)">1</a><a href="#" onclick="go(2)">2</a><a href="#" onclick="go(3)">3</a>
+<script>function go(n){fetch('/api').then(r=>r.json()).then(()=>{l.innerHTML=`<a href="/recruitview.do?idx=${n}">전산 ${n}</a>`})};setTimeout(()=>go(1),1200)</script>"""
+        class H(BaseHTTPRequestHandler):
+            def do_GET(self):
+                js = self.path == "/api"; self.send_response(200); self.send_header("Content-Type", "application/json" if js else "text/html"); self.end_headers()
+                self.wfile.write(b"{}" if js else html.encode())
+            def log_message(self, *a): pass
+        srv = HTTPServer(("127.0.0.1", 0), H); threading.Thread(target=srv.serve_forever, daemon=True).start()
+        try:
+            trace = {}; h = d.browser_page(f"http://127.0.0.1:{srv.server_port}/", 3, trace)
+        finally: srv.shutdown()
+        self.assertEqual(sorted({u[-1] for u, _ in h.links if "idx=" in u}), ["1", "2", "3"])
+        self.assertTrue(any(k.endswith("/api") for k in trace["json"]))
+
+
+if __name__ == "__main__": unittest.main()

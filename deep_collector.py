@@ -6,6 +6,7 @@ import json
 import os
 import re
 import sys
+import time
 import urllib.request
 import urllib.parse
 from collections import defaultdict
@@ -14,6 +15,7 @@ from pathlib import Path
 from collector import (ROOT, DB, COVER, HISTORY, HEAD, HTML, Sheet, canonical,
                        deadline_serial, now, stamp, norm, structured, links,
                        db_error, CLOSED)
+import deep_adapters
 
 TASK = "요일별 심층 탐색"
 DAYS = {"mon": 1, "tue": 2, "wed": 3, "thu": 4, "fri": 5}
@@ -28,6 +30,8 @@ TALENT = re.compile(r"인재풀|인재DB|채용관심등록|expression of intere
 KR = re.compile(r"대한민국|한국|서울|판교|성남|경기|인천|수원|대전|부산|대구|제주|광주|울산|세종|충청|전라|경상|강원|Seoul|South Korea|Republic of Korea|Korea(?:, Republic of)?|Pangyo|Seongnam|Incheon|Gyeonggi|Busan|Daejeon", re.I)
 METRO = re.compile(r"서울|판교|성남|경기|인천|수원|재택|수도권|Seoul|Pangyo|Seongnam|Incheon|Gyeonggi|remote",re.I)
 REQUIRED_EXP = re.compile(r"(?:경력|실무)\s*(?:최소\s*)?[1-9]\d*\s*년\s*(?:이상|필수)|(?:at least|minimum(?: of)?)\s*[1-9]\d*\+?\s*years?|\b[1-9]\d*\+\s*years?\b|\b[1-9]\d*\s+years?\s+of\s+(?:[\w-]+\s+){0,5}experience|\b[1-9]\d*\s*[-–—~]\s*\d+\s*years?\b|\b[1-9]\d*\s+years?\s+(?:working|work|relevant|professional)\s+experience",re.I)
+# Korean word order "3년 이상의 백엔드 개발 경험"; not applied when the same line also accepts new grads.
+KO_EXP = re.compile(r"[1-9]\d*\s*년\s*(?:차\s*)?이상[^\n.]{0,40}(?:경력|경험|실무)|[1-9]\d*\s*년\s*이상\s*(?:필수|\)|\])",re.I)
 DEGREE = re.compile(r"(?:석사|박사)\s*(?:학위\s*)?(?:필수|이상)|(?:master'?s|doctoral|phd)\s*(?:degree\s*)?(?:required|or higher)|must (?:have|hold) (?:a )?(?:master'?s|phd)",re.I)
 PREFERRED = re.compile(r"우대|선호|preferred|nice to have|bonus|plus",re.I)
 POSTING = re.compile(r"^(?:채용공고|채용 정보|recruitment|careers|open roles|jobs?|지원하기|apply(?: now)?|상세보기|더보기)$",re.I)
@@ -74,11 +78,13 @@ def source_error(exc):
     code=getattr(exc,"code",None)
     return f"HTTP {code}" if isinstance(code,int) else type(exc).__name__
 
-def read_http(url, accept="text/html", timeout=10):
-    req=urllib.request.Request(url,headers={"User-Agent":"Mozilla/5.0 CareerMonitor/1.0","Accept":accept})
+def read_http(url, accept="text/html", timeout=10, limit=6_000_000, body=None):
+    headers={"User-Agent":"Mozilla/5.0 CareerMonitor/1.0","Accept":accept}
+    if body is not None: headers["Content-Type"]="application/json"
+    req=urllib.request.Request(url,headers=headers,data=None if body is None else json.dumps(body).encode())
     with urllib.request.urlopen(req,timeout=timeout) as r:
-        raw=r.read(6_000_001)
-        if len(raw)>6_000_000: raise RuntimeError("response exceeds size limit")
+        raw=r.read(limit+1)
+        if len(raw)>limit: raise RuntimeError("response exceeds size limit")
         return raw.decode(r.headers.get_content_charset() or "utf-8",errors="replace"),r.geturl()
 class ListingHTML(HTML):
     # Webtoon's official list uses show(id), rather than an href. The known
@@ -95,8 +101,8 @@ class ListingHTML(HTML):
         return super().handle_starttag(tag,attrs)
 
 def get_page(url):
-    html,_=read_http(url)
-    h=ListingHTML(url); h.feed(html); return h
+    html,final=read_http(url)
+    h=ListingHTML(url); h.feed(html); h.final=final; return h
 def location_of(job):
     loc=job.get("jobLocation",[])
     if isinstance(loc,dict): loc=[loc]
@@ -123,7 +129,7 @@ def row_for(src,url,title,text,*,company="",location="",number="",posted="",dead
     if not TECH.search(title) and not (re.search(r"IT|정보통신|전산|디지털",title,re.I) and TECH.search(text)): return None,"기술직 미확보"
     if re.search(r"번역|통역|식자|로컬라이제이션|localization|translator|interpreter|화장품|수질|식품|품질관리|SCM 품질|제조 품질|품질검사",title,re.I) and not STRONG.search(title): return None,"비IT 직무"
     if (FRONT.search(title) and not re.search(r"풀스택|full.?stack|백엔드|backend",title,re.I)) or (NONTECH.search(title) and not re.search(r"기술지원|technical support|solutions architect|데이터 엔지니어",title,re.I)): return None,"제외 직무"
-    if SENIOR.search(title) or re.search(r"전문연구요원",title) or (re.search(r"경력",title) and not JUNIOR.search(title)) or any(REQUIRED_EXP.search(s) or DEGREE.search(s) for s in mandatory_segments(text)):
+    if SENIOR.search(title) or re.search(r"전문연구요원",title) or (re.search(r"경력",title) and not JUNIOR.search(title)) or (KO_EXP.search(title) and not JUNIOR.search(title)) or any(REQUIRED_EXP.search(s) or DEGREE.search(s) or (KO_EXP.search(s) and not JUNIOR.search(s)) for s in mandatory_segments(text)):
         return None,"경력/학위 필수 또는 경력 전용"
     if src.get("public") and not PUBLIC_TECH.search(title+" "+text[:800]): return None,"공공 IT 범위 아님"
     # For global sources, only explicit job location in Korea is valid; a Korean filtered list is not enough.
@@ -224,7 +230,7 @@ class DeepSheet(Sheet):
         self.append_verified(HISTORY,"A:I",hr)
 
 def greenhouse_jobs(src):
-    raw,_=read_http("https://boards-api.greenhouse.io/v1/boards/"+urllib.parse.quote(src["greenhouse"],safe="")+"/jobs?content=true","application/json")
+    raw,_=read_http("https://boards-api.greenhouse.io/v1/boards/"+urllib.parse.quote(src["greenhouse"],safe="")+"/jobs?content=true","application/json",timeout=40,limit=deep_adapters.MAX_BYTES)
     d=json.loads(raw)
     jobs=d.get("jobs"); total=d.get("meta",{}).get("total")
     if not isinstance(jobs,list): raise RuntimeError("unexpected Greenhouse schema")
@@ -235,48 +241,107 @@ def greenhouse_jobs(src):
         result.append((url,title,{"text":clean_html(j.get("content","")), "company":src["company"],"location":(j.get("location") or {}).get("name",""),"number":str(j.get("id","")),"official":True}))
     return result, total==len(jobs)==len(result)
 
-def browser_page(url,max_pages=1):
+NEXT = re.compile(r"^(?:다음|다음\s*페이지(?:로 이동)?|더\s*보기|Next(?: page)?|Load more|Show more)$",re.I)
+def next_control(page,number):
+    # A named next/more control first, then the visible number of the next page.
+    for name,exact in ((NEXT,False),(str(number),True)):
+        for role in ("button","link"):
+            c=page.get_by_role(role,name=name,exact=exact).first
+            if c.count() and c.is_visible() and c.is_enabled(): return c
+    return None
+def browser_page(url,max_pages=1,trace=None):
     from playwright.sync_api import sync_playwright
     with sync_playwright() as p:
         exe=os.getenv("CHROMIUM_PATH")
         with p.chromium.launch(headless=True,**({"executable_path":exe} if exe else {})) as b:
             page=b.new_page()
+            if trace is not None:
+                # Public endpoint paths only (no query, body or headers), to locate a listing API.
+                def note(res):
+                    if "json" in res.headers.get("content-type",""):
+                        u=urllib.parse.urlsplit(res.url); trace.setdefault("json",{})[u.netloc+u.path]=res.status
+                page.on("response",note)
             res=page.goto(url,wait_until="domcontentloaded",timeout=18000)
             if res and res.status>=400: raise RuntimeError("browser HTTP "+str(res.status))
+            try: page.wait_for_load_state("networkidle",timeout=8000)
+            except Exception: pass  # analytics can keep the page busy
             out=[]; html=""; signatures=set()
-            for _ in range(max_pages):
+            for number in range(2,max_pages+2):
                 page.wait_for_timeout(900)
                 html=page.content()
                 chunk=page.locator("a[href]").evaluate_all("(els) => els.map(e => [e.href, (e.innerText||'').trim()])")
                 signature=tuple(sorted(a[0] for a in chunk))
                 if signature in signatures: break
                 signatures.add(signature); out.extend(chunk)
-                nxt=page.get_by_role("button",name=re.compile(r"^(다음|더 보기|더보기|Next|Load more)$",re.I)).first
-                if nxt.count()==0: nxt=page.get_by_role("link",name=re.compile(r"^(다음|더 보기|더보기|Next|Load more)$",re.I)).first
-                if nxt.count()==0 or not nxt.is_visible() or not nxt.is_enabled(): break
-                nxt.click(timeout=4000)
-            h=HTML(); h.feed(html); h.links=out
+                nxt=next_control(page,number) if number<=max_pages else None
+                if nxt is None: break
+                try: nxt.click(timeout=4000)
+                except Exception: break  # keep the pages already read; never claimed complete
+            h=HTML(); h.feed(html); h.links=out; h.final=page.url
             return h
 
+def numbered_pages(src,limit):
+    """Follow a page query parameter. Returns (links, end_proven).
+
+    The end is proven only by a later page with no job link. A site that ignores the
+    parameter repeats page 1, which proves nothing.
+    """
+    raw=[]; seen=set(); parts=urllib.parse.urlsplit(src["url"])
+    for n in range(2,limit+1):
+        q=[(k,v) for k,v in urllib.parse.parse_qsl(parts.query) if k!=src["page_param"]]+[(src["page_param"],str(n))]
+        time.sleep(.3)
+        h=get_page(urllib.parse.urlunsplit(parts._replace(query=urllib.parse.urlencode(q))))
+        found={canonical(u) for u,_ in links(src,h.links)}
+        if not found: return raw,True
+        if found<=seen: return raw,False
+        seen|=found; raw.extend(h.links)
+    return raw,False
+
+def path_shapes(raw,base):
+    # Audit aid: how links on this page look, with ids collapsed.
+    out={}
+    for href,_ in raw:
+        u=urllib.parse.urlsplit(urllib.parse.urljoin(base,href))
+        if u.scheme not in ("http","https"): continue
+        shape=(u.hostname or "")+re.sub(r"\d{3,}","{n}",u.path)
+        q=",".join(sorted(urllib.parse.parse_qs(u.query)))
+        shape+=("?"+q if q else ""); out[shape]=out.get(shape,0)+1
+    return sorted(out.items(),key=lambda x:-x[1])[:25]
+
 def source_listing(src,args):
-    errors=[]
-    if src.get("greenhouse"):
+    errors=[]; trace=getattr(args,"trace",None)
+    if src.get("greenhouse") or src.get("api"):
+        kind="Greenhouse" if src.get("greenhouse") else src["api"]["type"]
         try:
-            items,complete=greenhouse_jobs(src)
+            items,complete=greenhouse_jobs(src) if src.get("greenhouse") else deep_adapters.fetch(src,read_http)
+            if trace is not None: trace["via"]=kind
             return items,complete,[],True
-        except Exception as exc: errors.append("Greenhouse "+source_error(exc))
-    raw=[]; loaded=False
+        except Exception as exc: errors.append(kind+" "+source_error(exc)+(": "+str(exc) if isinstance(exc,deep_adapters.SchemaError) else ""))
+    raw=[]; loaded=False; ended=False; empty=False
+    limit=max(getattr(args,"max_pages",1),src.get("max_pages",0))
+    def is_empty(h): return bool(src.get("empty") and re.search(src["empty"],norm(" ".join(h.body))))
     try:
-        h=get_page(src["url"]); raw.extend(h.links); loaded=True
+        h=get_page(src["url"]); raw.extend(h.links); loaded=True; empty=is_empty(h)
+        if trace is not None: trace["final"]=h.final
     except Exception as exc: errors.append(source_error(exc))
-    # Render JS when requested; when HTTP already has job links still take bounded
-    # pages, and never claim complete based on a generic Next button.
-    if args.browser:
+    if loaded and src.get("page_param") and links(src,raw):
+        try: more,ended=numbered_pages(src,limit); raw.extend(more)
+        except Exception as exc: errors.append("페이지 이동 "+source_error(exc))
+    # Render JS when requested, except where numbered pages already gave the list.
+    # Never claim complete based on a generic Next button.
+    if args.browser and not (src.get("page_param") and links(src,raw)):
         try:
-            h=browser_page(src["url"],args.max_pages); raw.extend(h.links); loaded=True
-        except Exception as exc: errors.append("Browser "+type(exc).__name__)
+            h=browser_page(src["url"],limit,trace); raw.extend(h.links); empty=empty or is_empty(h)
+            # The browser reading succeeded, so an earlier plain HTTP refusal is not a gap.
+            if not loaded: errors=[e for e in errors if not e.startswith(("HTTP ","URLError","TimeoutError"))]
+            loaded=True
+            if trace is not None: trace["final"]=h.final
+        except Exception as exc:
+            errors.append("Browser "+(str(exc) if str(exc).startswith("browser HTTP") else type(exc).__name__))
     found=[(u,l,None) for u,l in links(src,raw) if not POSTING.fullmatch(l)]
-    return found,False,errors,loaded
+    if trace is not None and not found: trace["shapes"]=path_shapes(raw,src["url"])
+    none_open=empty and all(TALENT.search(l) for _,l,_ in found)
+    return found,ended or none_open,errors,loaded
 
 def detail_fields(src,url,label,args):
     try: h=get_page(url)
@@ -309,14 +374,28 @@ def collect_source(src,args,sheet=None):
     # New lists first. Prior confirmed rows are not opened again when the list
     # itself identifies the same public URL with the same title.
     existing=sheet.read(DB,"A:S")[1:] if sheet else []
-    scan=items if complete else sorted(items,key=lambda x: (not (TECH.search(x[1]) and JUNIOR.search(x[1])),not TECH.search(x[1])))[:args.max_details]
+    scan=items if complete and all(x[2] is not None for x in items) else sorted(items,key=lambda x: (not (TECH.search(x[1]) and JUNIOR.search(x[1])),not TECH.search(x[1])))[:args.max_details]
     for url,label,info in scan:
         if not TECH.search(label) and not JUNIOR.search(label) and info is None:
             continue
-        if info is None and any(len(r)>4 and r[4] and canonical(str(r[4]))==canonical(url) and key(r[3])==key(label) for r in existing):
+        lazy=info is not None and (info.get("_detail") or info.get("_page"))
+        if (info is None or lazy) and any(len(r)>4 and r[4] and canonical(str(r[4]))==canonical(url) and key(r[3])==key(label) for r in existing):
             duplicates+=1; continue
         try:
-            if info is not None: title=label; fields=info
+            if lazy:
+                # Reject on title/location first, so only plausible roles cost a request.
+                title=label; fields={k:v for k,v in info.items() if not k.startswith("_")}
+                row,why=row_for(src,url,title,**fields)
+                if not row:
+                    review.append({"url":url,"title":title,"reason":why}); continue
+                time.sleep(.3)
+                if info.get("_detail"): extra=info["_detail"]()
+                else:
+                    _,page=detail_fields(src,url,label,args)
+                    extra={k:page[k] for k in ("text","deadline","employment")}
+                if not norm(extra.get("text")): raise RuntimeError("detail unavailable")
+                fields.update({k:v for k,v in extra.items() if v})
+            elif info is not None: title=label; fields=info
             else: title,fields=detail_fields(src,url,label,args)
             if fields is None:
                 review.append({"url":url,"title":label,"reason":"공용 포털 소속 미확인"}); continue
@@ -336,7 +415,7 @@ def collect_source(src,args,sheet=None):
             # Preserve clearly technical/junior list evidence as a provisional
             # candidate even if detail access failed, without inventing employer/location.
             if not src.get("portal") and not src.get("shared") and TECH.search(label) and JUNIOR.search(label):
-                location=next((m.group(0) for m in KR.finditer(label)), "")
+                location=(info or {}).get("location") or next((m.group(0) for m in KR.finditer(label)), "")
                 row,_=row_for(src,url,label,label,location=location)
                 if row:
                     row[17]="공식 목록만 확인; 상세/접수/자격 미확인"
@@ -352,7 +431,7 @@ def collect_source(src,args,sheet=None):
     # HTML generic pagination / zero links does NOT prove empty inventory.
     count=found if items or (complete and loaded) else "미확인"
     detail_count=details if items or (complete and loaded) else "미확인"
-    reason=f"상세 링크 {len(items)}; 확인 {details}; "+("API 전체 목록 일치" if complete and total_scanned else "목록/필터 전체 미확인")
+    reason=f"상세 링크 {len(items)}; 확인 {details}; "+("전체 목록 확인" if complete and total_scanned else "목록/필터 전체 미확인")
     if errors: reason+="; "+" | ".join(dict.fromkeys(errors))[:500]
     return {"company":src["company"],"group":src["group"],"day":src["day"],"status":status,"found":count,"details":detail_count,
             "saved":saved,"duplicates":duplicates,"reason":reason,"store_error":store_error,"candidates":candidates,"review":review}
@@ -376,6 +455,23 @@ def select_sources(sources,day,source=None,sheet=None):
     return [s for s in sources if s["group"] in prior and s["group"]+" / "+s["company"] not in complete
             and (len(prior[s["group"]][1])<4 or prior[s["group"]][1][3]!="검색 성공" or str(prior[s["group"]][1][2])[:10]<week.isoformat())]
 
+def audit(sources,args):
+    """Read-only listing check. Prints to the log what is needed to repair a source."""
+    out=[]
+    for s in sources:
+        args.trace={}
+        try: items,complete,errors,loaded=source_listing(s,args)
+        except Exception as exc: items,complete,errors,loaded=[],False,[source_error(exc)],False
+        state="접근 실패" if not loaded else "전체 확인" if complete else "링크 확보" if items else "링크 미확보"
+        r={"day":s["day"],"company":s["company"],"state":state,"links":len(items),"complete":complete,"errors":errors,
+           "sample":[[u,norm(l)[:80]] for u,l,_ in items[:2]],**args.trace}
+        out.append(r); print("AUDIT "+json.dumps(r,ensure_ascii=False),flush=True)
+        Path(args.report).write_text(json.dumps(out,ensure_ascii=False,indent=2),encoding="utf-8")
+    totals={}
+    for r in out: totals[r["state"]]=totals.get(r["state"],0)+1
+    print("AUDIT-TOTAL "+json.dumps(totals,ensure_ascii=False),flush=True)
+    return 0
+
 def main():
     ap=argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--day",choices=[*DAYS,"weekend"],default=next((k for k,v in DAYS.items() if v==now().isoweekday()),"weekend"))
@@ -384,9 +480,13 @@ def main():
     ap.add_argument("--check-db",action="store_true",help="authenticate/read DB only (no writes unless --write)")
     ap.add_argument("--browser",action="store_true"); ap.add_argument("--max-pages",type=int,default=3); ap.add_argument("--max-details",type=int,default=100)
     ap.add_argument("--report",default="deep-report.json")
+    ap.add_argument("--audit",action="store_true",help="listing check only: no details, no DB")
     args=ap.parse_args()
     sources=json.loads((ROOT/"deep_sources.json").read_text())
     if args.max_pages<1 or args.max_details<1: ap.error("positive scan limit required")
+    if args.audit:
+        if args.write or args.check_db: ap.error("--audit never uses the DB")
+        return audit(select_sources(sources,args.day,args.source) if args.source or args.day in DAYS else sources,args)
     try:
         db=DeepSheet() if args.write or args.check_db or (args.day=="weekend" and not args.source) else None
         selected=select_sources(sources,args.day,args.source,db)

@@ -1,0 +1,170 @@
+"""Public JSON listing adapters for weekday discovery.
+
+Each adapter returns (items, complete). An item is (url, title, info); info may hold
+"_detail", a zero-argument callable that loads the job text only for plausible roles.
+`complete` is True only when the number of unique records equals the total the API reports
+(Ashby reports no total: its board endpoint returns every published job in one response).
+Adapters never work around access controls: an HTTP error is raised to the caller.
+"""
+import datetime as dt
+import html
+import json
+import re
+import urllib.parse
+
+KOREA = re.compile(r"^(?:south korea|korea|republic of korea|korea,? (?:republic of|south)|대한민국|한국)$", re.I)
+KOREA_PART = re.compile(r"\b(?:south korea|republic of korea|korea)\b|대한민국|한국", re.I)
+MAX_BYTES = 40_000_000
+
+
+class SchemaError(RuntimeError):
+    pass
+
+
+def text_of(value):
+    s = re.sub(r"<\s*(?:br|/p|/li|/div|/h\d|/ul)\b[^>]*>", "\n", html.unescape(str(value or "")), flags=re.I)
+    return re.sub(r"<[^>]+>", " ", s)
+
+
+def get_json(read, url, body=None):
+    raw, _ = read(url, "application/json", timeout=40, limit=MAX_BYTES, body=body)
+    return json.loads(raw)
+
+
+def need(value, kind, what):
+    if not isinstance(value, kind):
+        raise SchemaError("unexpected " + what)
+    return value
+
+
+def ashby(src, api, read):
+    jobs = need(get_json(read, "https://api.ashbyhq.com/posting-api/job-board/" + urllib.parse.quote(api["board"], safe="")).get("jobs"), list, "Ashby schema")
+    out = []
+    for j in jobs:
+        if j.get("isListed") is False:
+            continue
+        places = [j.get("location")] + [(x or {}).get("location") for x in j.get("secondaryLocations") or []]
+        out.append((j["jobUrl"], j["title"], dict(
+            text=j.get("descriptionPlain") or text_of(j.get("descriptionHtml")), company=src["company"],
+            location="; ".join(x for x in places if x), number=j.get("id", ""), posted=(j.get("publishedAt") or "")[:10],
+            employment=j.get("employmentType") or "", official=True)))
+    return out, bool(out)
+
+
+def amazon(src, api, read):
+    out = {}; total = None; offset = 0; size = 100
+    while total is None or offset < total:
+        q = urllib.parse.urlencode({"normalized_country_code[]": "KOR", "result_limit": size, "offset": offset, "sort": "recent"})
+        d = get_json(read, "https://www.amazon.jobs/en/search.json?" + q)
+        jobs = need(d.get("jobs"), list, "amazon.jobs schema"); total = need(d.get("hits"), int, "amazon.jobs total")
+        if not jobs:
+            break
+        for j in jobs:
+            if j.get("country_code") not in ("KOR", "KR"):
+                continue
+            try: posted = dt.datetime.strptime(j.get("posted_date") or "", "%B %d, %Y").date().isoformat()
+            except ValueError: posted = ""
+            text = "\n".join([text_of(j.get("description")), "Basic Qualifications", text_of(j.get("basic_qualifications")),
+                              "Preferred Qualifications", text_of(j.get("preferred_qualifications"))])
+            out[j["id_icims"]] = ("https://www.amazon.jobs" + j["job_path"], j["title"], dict(
+                text=text, company=src["company"], location="한국 " + (j.get("normalized_location") or j.get("location") or ""),
+                number=str(j["id_icims"]), posted=posted, employment=j.get("job_schedule_type") or "", official=True))
+        offset += len(jobs)
+    return list(out.values()), len(out) == total
+
+
+def pcsx(src, api, read):
+    """Eightfold career site search (Microsoft, Qualcomm). Text comes from the public job page."""
+    base = "https://" + api["host"]; out = {}; seen = set(); total = None; start = 0
+    while total is None or start < total:
+        q = urllib.parse.urlencode({"domain": api["domain"], "query": "", "location": "South Korea", "start": start})
+        d = need(get_json(read, base + "/api/pcsx/search?" + q).get("data"), dict, "pcsx schema")
+        jobs = need(d.get("positions"), list, "pcsx positions"); total = need(d.get("count"), int, "pcsx count")
+        fresh = [j for j in jobs if j["id"] not in seen]
+        if not fresh:
+            break
+        for j in fresh:
+            seen.add(j["id"])
+            places = (j.get("locations") or []) + ["한국" for x in j.get("standardizedLocations") or [] if re.search(r"(?:^|, )KR$", x)]
+            url = base + j["positionUrl"]
+            posted = dt.datetime.fromtimestamp(j["postedTs"], dt.timezone(dt.timedelta(hours=9))).date().isoformat() if j.get("postedTs") else ""
+            out[j["id"]] = (url, j["name"], dict(text="", company=src["company"], location="; ".join(dict.fromkeys(places)),
+                            number=str(j.get("displayJobId") or j["id"]), posted=posted, official=True, _page=True))
+        start += len(jobs)
+    return list(out.values()), len(seen) == total
+
+
+def korea_facet(facets):
+    """Return (facetParameter, ids): the country facet if there is one, else Korean sites."""
+    country = []; sites = {}
+    def walk(node, param):
+        param = node.get("facetParameter") or param
+        for v in node.get("values") or []:
+            if "values" in v:
+                walk(v, param)
+            elif KOREA.match(str(v.get("descriptor", "")).strip()):
+                country.append((param, [v["id"]]))
+            elif KOREA_PART.search(str(v.get("descriptor", ""))) and "location" in str(param).lower():
+                sites.setdefault(param, []).append(v["id"])
+    for f in facets or []:
+        walk(f, None)
+    return country[0] if country else next(iter(sites.items()), None)
+
+
+def workday(src, api, read):
+    root = f"https://{api['host']}/wday/cxs/{api['tenant']}/{api['site']}"
+    ask = lambda facets, offset: get_json(read, root + "/jobs", {"appliedFacets": facets, "limit": 20, "offset": offset, "searchText": ""})
+    first = ask({}, 0); need(first.get("jobPostings"), list, "Workday schema")
+    facet = korea_facet(first.get("facets"))
+    if not facet:
+        raise SchemaError("no Korea location facet")
+    applied = {facet[0]: facet[1]}; out = {}; total = None; offset = 0; seen = 0
+    while total is None or offset < total:
+        d = ask(applied, offset); jobs = need(d.get("jobPostings"), list, "Workday schema")
+        if total is None:  # later pages report total 0
+            total = need(d.get("total"), int, "Workday total")
+        if not jobs:
+            break
+        for j in jobs:
+            path = j.get("externalPath")
+            if not path or not j.get("title"):
+                continue
+            def load(path=path):
+                p = need(get_json(read, root + path).get("jobPostingInfo"), dict, "Workday detail")
+                return dict(text=text_of(p.get("jobDescription")), posted=p.get("startDate") or "", employment=p.get("timeType") or "",
+                            deadline=p.get("endDate"), number=p.get("jobReqId") or "")
+            out[path] = (f"https://{api['host']}/{api['site']}{path}", j["title"], dict(text="", company=src["company"],
+                         location="한국 " + (j.get("locationsText") or ""), number=(j.get("bulletFields") or [""])[0], official=True, _detail=load))
+        seen += len(jobs); offset += len(jobs)
+    return list(out.values()), len(out) == total
+
+
+def jumpit(src, api, read):
+    """Entry-level positions only (career=0)."""
+    root = "https://jumpit-api.saramin.co.kr/api/"; out = {}; seen = set(); total = None; page = 1
+    while total is None or len(seen) < total:
+        d = need(get_json(read, f"{root}positions?page={page}&sort=reg_dt&career=0").get("result"), dict, "jumpit schema")
+        jobs = need(d.get("positions"), list, "jumpit positions"); total = need(d.get("totalCount"), int, "jumpit total")
+        fresh = [j for j in jobs if j["id"] not in seen]
+        if not fresh:
+            break
+        for j in fresh:
+            seen.add(j["id"])
+            def load(i=j["id"], listed="; ".join(j.get("locations") or [])):
+                p = need(get_json(read, f"{root}position/{i}").get("result"), dict, "jumpit detail")
+                part = lambda k: text_of(p.get(k))
+                return dict(text="\n".join(["담당업무", part("responsibilities"), "자격요건", part("qualifications"), str(p.get("educationName") or ""),
+                                            "우대사항", part("preferredRequirements")]),
+                            posted=str(p.get("publishedAt") or "")[:10], location=p.get("location") or listed)
+            out[j["id"]] = (f"https://jumpit.saramin.co.kr/position/{j['id']}", j["title"], dict(
+                text="", company=j["companyName"], location="; ".join(j.get("locations") or []), number=str(j["id"]),
+                deadline="수시" if j.get("alwaysOpen") else j.get("closedAt"), official=False, _detail=load))
+        page += 1
+    return list(out.values()), len(seen) == total
+
+
+ADAPTERS = {"ashby": ashby, "amazon": amazon, "pcsx": pcsx, "workday": workday, "jumpit": jumpit}
+
+
+def fetch(src, read):
+    return ADAPTERS[src["api"]["type"]](src, src["api"], read)

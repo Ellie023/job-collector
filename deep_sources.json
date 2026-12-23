@@ -13,7 +13,9 @@
     "company": "애플코리아",
     "url": "https://jobs.apple.com/ko-kr/search?location=seoul-SEO",
     "detail": "/details/[0-9]+",
-    "global": true
+    "global": true,
+    "page_param": "page",
+    "max_pages": 10
   },
   {
     "day": 1,
@@ -29,7 +31,10 @@
     "company": "AWS 한국",
     "url": "https://www.amazon.jobs/en/locations/seoul-south-korea",
     "detail": "/(?:en/)?jobs/[0-9]+",
-    "global": true
+    "global": true,
+    "api": {
+      "type": "amazon"
+    }
   },
   {
     "day": 1,
@@ -41,7 +46,12 @@
       "apply.careers.microsoft.com",
       "jobs.careers.microsoft.com"
     ],
-    "global": true
+    "global": true,
+    "api": {
+      "type": "pcsx",
+      "host": "apply.careers.microsoft.com",
+      "domain": "microsoft.com"
+    }
   },
   {
     "day": 1,
@@ -79,7 +89,13 @@
     "company": "Salesforce",
     "url": "https://careers.salesforce.com/en/jobs/",
     "detail": "/jobs/[^/?#]+/[^/?#]+",
-    "global": true
+    "global": true,
+    "api": {
+      "type": "workday",
+      "host": "salesforce.wd12.myworkdayjobs.com",
+      "tenant": "salesforce",
+      "site": "External_Career_Site"
+    }
   },
   {
     "day": 1,
@@ -87,7 +103,13 @@
     "company": "Red Hat",
     "url": "https://redhat.wd5.myworkdayjobs.com/en-US/jobs",
     "detail": "/job/",
-    "global": true
+    "global": true,
+    "api": {
+      "type": "workday",
+      "host": "redhat.wd5.myworkdayjobs.com",
+      "tenant": "redhat",
+      "site": "jobs"
+    }
   },
   {
     "day": 1,
@@ -95,7 +117,13 @@
     "company": "NVIDIA",
     "url": "https://nvidia.wd5.myworkdayjobs.com/NVIDIAExternalCareerSite",
     "detail": "/job/",
-    "global": true
+    "global": true,
+    "api": {
+      "type": "workday",
+      "host": "nvidia.wd5.myworkdayjobs.com",
+      "tenant": "nvidia",
+      "site": "NVIDIAExternalCareerSite"
+    }
   },
   {
     "day": 1,
@@ -111,7 +139,13 @@
     "company": "Intel",
     "url": "https://intel.wd1.myworkdayjobs.com/External",
     "detail": "/job/",
-    "global": true
+    "global": true,
+    "api": {
+      "type": "workday",
+      "host": "intel.wd1.myworkdayjobs.com",
+      "tenant": "intel",
+      "site": "External"
+    }
   },
   {
     "day": 1,
@@ -119,7 +153,12 @@
     "company": "Qualcomm",
     "url": "https://careers.qualcomm.com/careers",
     "detail": "/(?:job|jobs)/[0-9]+",
-    "global": true
+    "global": true,
+    "api": {
+      "type": "pcsx",
+      "host": "careers.qualcomm.com",
+      "domain": "qualcomm.com"
+    }
   },
   {
     "day": 1,
@@ -143,8 +182,9 @@
     "group": "Datadog",
     "company": "Datadog",
     "url": "https://careers.datadoghq.com/",
-    "detail": "/detail/|/jobs/[0-9]+",
-    "global": true
+    "detail": "gh_jid=[0-9]+|/jobs/[0-9]+|/detail/[0-9]+",
+    "global": true,
+    "greenhouse": "datadog"
   },
   {
     "day": 1,
@@ -152,23 +192,36 @@
     "company": "Snowflake",
     "url": "https://careers.snowflake.com/us/en",
     "detail": "/job/",
-    "global": true
+    "global": true,
+    "api": {
+      "type": "ashby",
+      "board": "snowflake"
+    },
+    "hosts": [
+      "jobs.ashbyhq.com"
+    ]
   },
   {
     "day": 1,
     "group": "MongoDB",
     "company": "MongoDB",
     "url": "https://www.mongodb.com/company/careers/teams",
-    "detail": "/careers/jobs/[0-9]+",
-    "global": true
+    "detail": "gh_jid=[0-9]+|/jobs/[0-9]+|/detail/[0-9]+",
+    "global": true,
+    "greenhouse": "mongodb"
   },
   {
     "day": 1,
     "group": "Elastic",
     "company": "Elastic",
     "url": "https://jobs.elastic.co/",
-    "detail": "/(?:job|jobs)/[^/?#]+",
-    "global": true
+    "detail": "gh_jid=[0-9]+|/jobs/[0-9]+|/detail/[0-9]+|/(?:job|jobs)/[^/?#]+",
+    "global": true,
+    "greenhouse": "elastic",
+    "hosts": [
+      "job-boards.greenhouse.io",
+      "boards.greenhouse.io"
+    ]
   },
   {
     "day": 1,
@@ -209,7 +262,9 @@
     "company": "ServiceNow",
     "url": "https://careers.servicenow.com/en/jobs/",
     "detail": "/jobs/[^/?#]+/[^/?#]+",
-    "global": true
+    "global": true,
+    "page_param": "page",
+    "max_pages": 10
   },
   {
     "day": 2,
@@ -252,12 +307,13 @@
     "group": "게임 기업",
     "company": "크래프톤",
     "url": "https://www.krafton.com/careers/",
-    "detail": "/(?:job|jobs)/[0-9]+",
+    "detail": "gh_jid=[0-9]+|/jobs/[0-9]+|/detail/[0-9]+",
     "hosts": [
       "job-boards.greenhouse.io",
       "boards.greenhouse.io"
     ],
-    "large": true
+    "large": true,
+    "greenhouse": "krafton"
   },
   {
     "day": 2,
@@ -279,7 +335,7 @@
     "day": 2,
     "group": "플랫폼 기업",
     "company": "카카오모빌리티",
-    "url": "https://kakaomobility.career.greetinghr.com/ko",
+    "url": "https://kakaomobility.career.greetinghr.com/ko/guide",
     "detail": "/ko/o/[0-9]+",
     "large": true
   },
@@ -295,7 +351,7 @@
     "day": 3,
     "group": "직방",
     "company": "직방",
-    "url": "https://zigbang.career.greetinghr.com/ko",
+    "url": "https://zigbang.career.greetinghr.com/ko/positions",
     "detail": "/ko/o/[0-9]+",
     "named": true
   },
@@ -333,13 +389,14 @@
     "group": "센드버드",
     "company": "센드버드",
     "url": "https://sendbird.com/careers",
-    "detail": "/(?:job|jobs)/[0-9]+",
+    "detail": "gh_jid=[0-9]+|/jobs/[0-9]+|/detail/[0-9]+",
     "hosts": [
       "job-boards.greenhouse.io",
       "boards.greenhouse.io"
     ],
     "named": true,
-    "global": true
+    "global": true,
+    "greenhouse": "sendbird"
   },
   {
     "day": 3,
@@ -353,9 +410,10 @@
     "day": 3,
     "group": "기타 핀테크·커머스·모빌리티",
     "company": "카카오뱅크",
-    "url": "https://recruit.kakaobank.com/",
+    "url": "https://recruit.kakaobank.com/jobs",
     "detail": "/jobs/[0-9]+",
-    "named": true
+    "named": true,
+    "empty": "채용 중인 공고가 없습니다"
   },
   {
     "day": 4,
@@ -422,7 +480,9 @@
     "company": "링커리어",
     "url": "https://linkareer.com/list/recruit",
     "detail": "/activity/[0-9]+",
-    "portal": true
+    "portal": true,
+    "page_param": "page",
+    "max_pages": 15
   },
   {
     "day": 5,
@@ -436,8 +496,11 @@
     "day": 5,
     "group": "점핏 (심층)",
     "company": "점핏",
-    "url": "https://www.jumpit.co.kr/positions",
+    "url": "https://jumpit.saramin.co.kr/positions?career=0",
     "detail": "/position/[0-9]+",
-    "portal": true
+    "portal": true,
+    "api": {
+      "type": "jumpit"
+    }
   }
 ]
