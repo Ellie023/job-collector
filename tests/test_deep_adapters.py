@@ -88,7 +88,36 @@ class AdapterTests(unittest.TestCase):
         self.assertEqual(a.fetch(src("Snowflake"), reader(lambda u, b: {"jobs": []})), ([], False))
 
 
+    def test_oracle_uses_country_facet(self):
+        def serve(u, b):
+            if "limit=1," in u: return {"items": [{"locationsFacet": [{"Id": 7, "Name": "Japan"}, {"Id": 9, "Name": "South Korea"}]}]}
+            assert "selectedLocationsFacet=9" in u
+            o = int(u.split("offset=")[1].split(",")[0]); jobs = [{"Id": str(i), "Title": "Cloud Engineer", "PrimaryLocation": "Seoul"} for i in range(26)]
+            return {"items": [{"TotalJobsCount": 26, "requisitionList": jobs[o:o+25]}]}
+        items, complete = a.fetch(src("오라클 한국"), reader(serve))
+        self.assertTrue(complete); self.assertEqual(len(items), 26); self.assertTrue(items[0][2]["_page"])
+
+
 class ListingTests(unittest.TestCase):
+    def test_card_title_deadline_and_closed(self):
+        s = src("카카오뱅크")
+        self.assertEqual(d.card(s, "백엔드 엔지니어 (채용연계형 인턴)\nD-12\nInfra\n~ 2027.01.04 (23:59)")[0::2], ("백엔드 엔지니어 (채용연계형 인턴)", "2027-01-04T23:59"))
+        self.assertTrue(d.card(s, "DevOps 엔지니어\n마감\nEngineering\n~ 2026.11.25 (23:59)")[3])
+        body = "서버 운영 " * 60
+        h = d.ListingHTML(s["url"]); h.final = "x"
+        h.feed('<a href="/jobs/1"><b>DevOps 엔지니어</b><i>마감</i><i>~ 2099.11.25 (23:59)</i></a><a href="/jobs/2"><b>서버 엔지니어</b><i>D-9</i><i>~ 2099.01.04 (23:59)</i></a>'
+               '<a href="/jobs/3"><b>서버 개발자</b><i>경력 5년 이상</i></a>')
+        page = d.ListingHTML(s["url"]); page.feed("<h1>공통 제목</h1>" + body)
+        with patch.object(d, "get_page", lambda u: page if u.endswith(("1", "2", "3")) else h):
+            r = d.collect_source(s, args())
+        self.assertEqual([c[3] for c in r["candidates"]], ["서버 엔지니어"]); self.assertIsInstance(r["candidates"][0][8], float)
+        self.assertEqual({x["reason"] for x in r["review"]}, {"마감 표시", "경력/학위 필수 또는 경력 전용"})
+
+    def test_title_filters(self):
+        k = src("크래프톤"); row = lambda t: d.row_for(k, "https://job-boards.greenhouse.io/krafton/jobs/1", t, "server", location="Seoul")[0]
+        for t in ("Research Engineer (2년 이상 / 인턴)", "위협 대응 엔지니어 (5~8년)", "인재개발(HRD) 운영 담당자", "신인개발 (인턴/신입)", "Postdoctoral Researcher - LLMs"): self.assertIsNone(row(t), t)
+        for t in ("ML Infrastructure Engineer (5년 이하)", "IT Engineer (경력 무관 / 계약직)", "시스템 운영 (신입~3년)"): self.assertIsNotNone(row(t), t)
+
     def page(self, ids, body=""):
         h = d.ListingHTML("https://linkareer.com/"); h.final = "x"
         h.feed(body + "".join(f'<a href="/activity/{i}">서버 개발 {i}</a>' for i in ids)); return h

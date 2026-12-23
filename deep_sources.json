@@ -5,7 +5,8 @@
     "company": "구글코리아",
     "url": "https://www.google.com/about/careers/applications/jobs/results/?location=Korea%2C%20Republic%20of",
     "detail": "/jobs/results/[0-9]+-",
-    "global": true
+    "global": true,
+    "max_pages": 5
   },
   {
     "day": 1,
@@ -26,7 +27,13 @@
     "global": true,
     "hosts": [
       "jobs.uber.com"
-    ]
+    ],
+    "api": {
+      "type": "oracle",
+      "host": "iaziqy.fa.ocs.oraclecloud.com",
+      "site": "CX_1",
+      "page": "https://iaziqy.fa.ocs.oraclecloud.com/hcmUI/CandidateExperience/en/sites/UberCareers/job/"
+    }
   },
   {
     "day": 1,
@@ -65,7 +72,13 @@
     "hosts": [
       "eeho.fa.us2.oraclecloud.com"
     ],
-    "global": true
+    "global": true,
+    "api": {
+      "type": "oracle",
+      "host": "eeho.fa.us2.oraclecloud.com",
+      "site": "CX_45001",
+      "page": "https://careers.oracle.com/en/sites/jobsearch/job/"
+    }
   },
   {
     "day": 1,
@@ -74,13 +87,14 @@
     "url": "https://jobs.sap.com/en/jobs/?location=Seoul",
     "detail": "/en/jobs/[0-9]+/",
     "global": true,
-    "page_param": "page"
+    "page_param": "page",
+    "max_pages": 10
   },
   {
     "day": 1,
     "group": "IBM",
     "company": "IBM",
-    "url": "https://www.ibm.com/careers/search?field_keyword_05%5B0%5D=South%20Korea",
+    "url": "https://www.ibm.com/careers/search?q=Korea",
     "detail": "/careers/JobDetail\\?[^#]*jobId=[0-9]+",
     "hosts": [
       "careers.ibm.com"
@@ -250,7 +264,8 @@
     "company": "Atlassian",
     "url": "https://www.atlassian.com/company/careers/all-jobs",
     "detail": "/careers/[^/?#]+/[0-9]+",
-    "global": true
+    "global": true,
+    "max_details": 200
   },
   {
     "day": 1,
@@ -264,7 +279,7 @@
     "day": 1,
     "group": "기타 글로벌 기술기업",
     "company": "ServiceNow",
-    "url": "https://careers.servicenow.com/en/jobs/",
+    "url": "https://careers.servicenow.com/jobs/?search=&country=South+Korea",
     "detail": "/jobs/[^/?#]+/[^/?#]+",
     "global": true,
     "page_param": "page",
@@ -279,7 +294,9 @@
     "hosts": [
       "recruit.cj.net"
     ],
-    "large": true
+    "large": true,
+    "card_title": true,
+    "max_pages": 10
   },
   {
     "day": 2,
@@ -287,7 +304,8 @@
     "company": "현대오토에버",
     "url": "https://career.hyundai-autoever.com/ko/apply",
     "detail": "/ko/o/[0-9]+",
-    "large": true
+    "large": true,
+    "card_title": true
   },
   {
     "day": 2,
@@ -325,7 +343,8 @@
     "company": "스마일게이트",
     "url": "https://careers.smilegate.com/apply",
     "detail": "/apply/[^?#]*view|/apply/[^/?#]*[0-9]+",
-    "large": true
+    "large": true,
+    "card_title": true
   },
   {
     "day": 2,
@@ -341,7 +360,8 @@
     "company": "카카오모빌리티",
     "url": "https://kakaomobility.career.greetinghr.com/ko/guide",
     "detail": "/ko/o/[0-9]+",
-    "large": true
+    "large": true,
+    "card_title": true
   },
   {
     "day": 2,
@@ -349,7 +369,8 @@
     "company": "네이버웹툰",
     "url": "https://recruit.webtoonscorp.com/rcrt/list.do",
     "detail": "/rcrt/view\\.do\\?[^#]*annoId=",
-    "large": true
+    "large": true,
+    "max_pages": 10
   },
   {
     "day": 3,
@@ -357,7 +378,8 @@
     "company": "직방",
     "url": "https://zigbang.career.greetinghr.com/ko/positions",
     "detail": "/ko/o/[0-9]+",
-    "named": true
+    "named": true,
+    "card_title": true
   },
   {
     "day": 3,
@@ -384,10 +406,14 @@
     "day": 3,
     "group": "두나무",
     "company": "두나무",
-    "url": "https://job-boards.greenhouse.io/dunamu",
-    "detail": "/dunamu/jobs/[0-9]+",
+    "url": "https://www.dunamu.com/careers/jobs",
+    "detail": "/careers/jobs/[^/?#]+|/dunamu/jobs/[0-9]+",
     "named": true,
-    "greenhouse": "dunamu"
+    "hosts": [
+      "dunamu.com",
+      "career.dunamu.com",
+      "job-boards.greenhouse.io"
+    ]
   },
   {
     "day": 3,
@@ -409,7 +435,8 @@
     "company": "카카오페이",
     "url": "https://kakaopay.career.greetinghr.com/ko",
     "detail": "/ko/o/[0-9]+",
-    "named": true
+    "named": true,
+    "card_title": true
   },
   {
     "day": 3,
@@ -417,7 +444,8 @@
     "company": "카카오뱅크",
     "url": "https://recruit.kakaobank.com/jobs",
     "detail": "/jobs/[0-9]+",
-    "named": true
+    "named": true,
+    "card_title": true
   },
   {
     "day": 4,

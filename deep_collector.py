@@ -25,14 +25,17 @@ STRONG = re.compile(r"백엔드|서버|클라우드|인프라|분산|시스템|�
 PUBLIC_TECH = re.compile(r"백엔드|서버|클라우드|인프라|전산|정보시스템|시스템|정보보안|네트워크|DevOps|SRE|backend|server|cloud|infrastructure|network|system", re.I)
 JUNIOR = re.compile(r"신입|경력\s*무관|인턴|어시스턴트|주니어|졸업예정|경력\s*없이|\b(?:intern(?:ship)?|entry[- ]level|junior|new[- ]grad(?:uate)?|graduate|associate|assistant)\b", re.I)
 SENIOR = re.compile(r"경력직|시니어|수석|책임급|\b(?:senior|staff|principal|director|head of|lead engineer|manager)\b", re.I)
-NONTECH = re.compile(r"사업개발|비즈니스 개발|영업|인사|마케팅|디자인|경영지원|콘텐츠 기획|기획자|회계|채용담당|business development|sales|marketing|recruiter|account manager|graphic design|human resources", re.I)
+NONTECH = re.compile(r"인재\s*개발|신인\s*개발|\bHRD\b|디자이너|designer|account executive|partner management|사업개발|비즈니스 개발|영업|인사|마케팅|디자인|경영지원|콘텐츠 기획|기획자|회계|채용담당|business development|sales|marketing|recruiter|account manager|graphic design|human resources", re.I)
 FRONT = re.compile(r"프론트엔드|front[ -]?end|frontend", re.I)
 TALENT = re.compile(r"인재풀|인재DB|채용관심등록|expression of interest|talent pool|talent community", re.I)
 KR = re.compile(r"대한민국|한국|서울|판교|성남|경기|인천|수원|대전|부산|대구|제주|광주|울산|세종|충청|전라|경상|강원|Seoul|South Korea|Republic of Korea|Korea(?:, Republic of)?|Pangyo|Seongnam|Incheon|Gyeonggi|Busan|Daejeon", re.I)
 METRO = re.compile(r"서울|판교|성남|경기|인천|수원|재택|수도권|Seoul|Pangyo|Seongnam|Incheon|Gyeonggi|remote",re.I)
 REQUIRED_EXP = re.compile(r"(?:경력|실무)\s*(?:최소\s*)?[1-9]\d*\s*년\s*(?:이상|필수)|(?:at least|minimum(?: of)?)\s*[1-9]\d*\+?\s*years?|\b[1-9]\d*\+\s*years?\b|\b[1-9]\d*\s+years?\s+of\s+(?:[\w-]+\s+){0,5}experience|\b[1-9]\d*\s*[-–—~]\s*\d+\s*years?\b|\b[1-9]\d*\s+years?\s+(?:working|work|relevant|professional)\s+experience",re.I)
 # Korean word order "3년 이상의 백엔드 개발 경험"; not applied when the same line also accepts new grads.
-KO_EXP = re.compile(r"[1-9]\d*\s*년\s*(?:차\s*)?이상[^\n.]{0,40}(?:경력|경험|실무)|[1-9]\d*\s*년\s*이상\s*(?:필수|\)|\])",re.I)
+KO_EXP = re.compile(r"[1-9]\d*\s*년\s*(?:차\s*)?이상[^\n.]{0,60}(?:경력|경험|실무)|(?:경력|경험|실무)[^\n.]{0,15}?[1-9]\d*\s*년\s*(?:차\s*)?이상|경력\s*[1-9]\d*\s*[~–-]\s*\d+\s*년",re.I)
+# In a title any lower bound counts, e.g. "(2년 이상 / 인턴)" or "(5~8년)"; "(5년 이하)" does not.
+TITLE_EXP = re.compile(r"[1-9]\d*\s*년\s*(?:차\s*)?이상|[1-9]\d*\s*[~–-]\s*\d+\s*년",re.I)
+OPEN_TO_NEW = re.compile(r"신입|경력\s*무관|new[- ]grad|entry[- ]level",re.I)
 DEGREE = re.compile(r"(?:석사|박사)\s*(?:학위\s*)?(?:필수|이상)|(?:master'?s|doctoral|phd)\s*(?:degree\s*)?(?:required|or higher)|must (?:have|hold) (?:a )?(?:master'?s|phd)",re.I)
 PREFERRED = re.compile(r"우대|선호|preferred|nice to have|bonus|plus",re.I)
 POSTING = re.compile(r"^(?:채용공고|채용 정보|recruitment|careers|open roles|jobs?|지원하기|apply(?: now)?|상세보기|더보기)$",re.I)
@@ -94,6 +97,18 @@ def read_http(url, accept="text/html", timeout=10, limit=6_000_000, body=None):
             asked=str(exc.headers.get("Retry-After") or "") if exc.headers else ""
             if exc.code!=429 or wait is None or (asked.isdigit() and int(asked)>60): raise
             time.sleep(max(wait,int(asked) if asked.isdigit() else 0))
+CLOSED_CARD = re.compile(r"^(?:마감|접수\s*마감|채용\s*마감|종료)$")
+def card(src,label):
+    """Split a multi-line listing card into (title, whole card text, deadline, closed)."""
+    lines=[norm(x) for x in label.split("\n") if norm(x) and not re.fullmatch(r"NEW|HOT|추천|채용중|모집중|D-\d+|D-day",norm(x),re.I)]
+    shut=any(CLOSED_CARD.match(x) for x in lines); lines=[x for x in lines if not CLOSED_CARD.match(x)]
+    m=re.search(r"~\s*(20\d{2})[.\-/]\s*(\d{1,2})[.\-/]\s*(\d{1,2})\.?(?:\s*\([월화수목금토일]\))?(?:\s*\(?(\d{1,2}):(\d{2})\)?)?"," ".join(lines))
+    end=None
+    if m:
+        y,mo,d,hh,mm=m.groups()
+        try: end=dt.date(int(y),int(mo),int(d)).isoformat()+(f"T{int(hh):02}:{mm}" if hh else "")
+        except ValueError: pass
+    return (lines[0] if lines else ""),"\n".join(lines),end,shut
 class ListingHTML(HTML):
     # Webtoon's official list uses show(id), rather than an href. The known
     # listing resolves that identifier to the public official detail URL.
@@ -107,6 +122,11 @@ class ListingHTML(HTML):
                 a["href"]="/rcrt/view.do?annoId="+m.group(1)
                 attrs=list(a.items())
         return super().handle_starttag(tag,attrs)
+    def handle_endtag(self,tag):
+        if tag=="a" and self.anchor and not self.skip:
+            # Keep the pieces of a card apart, so its title can be told from its tags.
+            self.links.append((self.anchor[0],"\n".join(norm(x) for x in self.anchor[1] if norm(x)))); self.anchor=None; return
+        return super().handle_endtag(tag)
 
 def get_page(url):
     html,final=read_http(url)
@@ -131,13 +151,14 @@ def role_excerpt(text):
     return norm(text[match.start():] if match else text)[:1000]
 
 def row_for(src,url,title,text,*,company="",location="",number="",posted="",deadline=None,employment="",official=True,apply_evidence=False):
-    title=norm(title); text=str(text or "")
+    import html
+    title=norm(html.unescape(title or "")); text=str(text or "")
     if not title or POSTING.fullmatch(title) or TALENT.search(title) or CLOSED.search(text): return None,"공고 아님/마감"
     if excluded_core(company or src["company"]): return None,"핵심 기업 수집 담당"
     if not TECH.search(title) and not (re.search(r"IT|정보통신|전산|디지털",title,re.I) and TECH.search(text)): return None,"기술직 미확보"
     if re.search(r"번역|통역|식자|로컬라이제이션|localization|translator|interpreter|화장품|수질|식품|품질관리|SCM 품질|제조 품질|품질검사",title,re.I) and not STRONG.search(title): return None,"비IT 직무"
     if (FRONT.search(title) and not re.search(r"풀스택|full.?stack|백엔드|backend",title,re.I)) or (NONTECH.search(title) and not re.search(r"기술지원|technical support|solutions architect|데이터 엔지니어",title,re.I)): return None,"제외 직무"
-    if SENIOR.search(title) or re.search(r"전문연구요원",title) or (re.search(r"경력",title) and not JUNIOR.search(title)) or (KO_EXP.search(title) and not JUNIOR.search(title)) or any(REQUIRED_EXP.search(s) or DEGREE.search(s) or (KO_EXP.search(s) and not JUNIOR.search(s)) for s in mandatory_segments(text)):
+    if SENIOR.search(title) or re.search(r"전문연구요원",title) or (re.search(r"경력",title) and not JUNIOR.search(title)) or (TITLE_EXP.search(title) and not OPEN_TO_NEW.search(title)) or re.search(r"postdoc",title,re.I) or any(REQUIRED_EXP.search(s) or DEGREE.search(s) or (KO_EXP.search(s) and not OPEN_TO_NEW.search(s)) for s in mandatory_segments(text)):
         return None,"경력/학위 필수 또는 경력 전용"
     if src.get("public") and not PUBLIC_TECH.search(title+" "+text[:800]): return None,"공공 IT 범위 아님"
     # For global sources, only explicit job location in Korea is valid; a Korean filtered list is not enough.
@@ -258,9 +279,10 @@ LINKS_JS = """(els) => els.map(e => {
     const h = e.closest('li, article, tr, [role=listitem], [class*=card], [class*=tile]')?.querySelector('h1,h2,h3,h4,[class*=title]');
     s = t(h?.innerText) || s;
   }
-  return [e.href, s.replace(/^learn more about /i, '')];
+  const id = (e.getAttribute('onclick') || '').match(/^show\\('([0-9]+)'\\)/);  // Webtoon
+  return [id ? new URL('/rcrt/view.do?annoId=' + id[1], location.href).href : e.href, s.replace(/^learn more about /i, '')];
 })"""
-NEXT = re.compile(r"^(?:다음|다음\s*페이지(?:로 이동)?|더\s*보기|Next(?: page)?|Load more|Show more)$",re.I)
+NEXT = re.compile(r"^(?:다음|다음\s*페이지(?:로 이동)?|더\s*보기|(?:Go to )?Next(?: page)?|Load more|Show more)$",re.I)
 def next_control(page,number):
     # A named next/more control first, then the visible number of the next page.
     for name,exact in ((NEXT,False),(str(number),True)):
@@ -279,6 +301,9 @@ def browser_page(url,max_pages=1,trace=None):
                 def note(res):
                     if "json" in res.headers.get("content-type",""):
                         u=urllib.parse.urlsplit(res.url); trace.setdefault("json",{})[u.netloc+u.path]=res.status
+                        if re.search(r"recruit|rcrt|apply|job|announce|list",u.path,re.I) and u.hostname.split(".")[-2:]==urllib.parse.urlsplit(url).hostname.split(".")[-2:]:
+                            try: trace.setdefault("calls",[]).append([res.request.method,res.url[:400],(res.request.post_data or "")[:300],res.text()[:900]])
+                            except Exception: pass
                 page.on("response",note)
             res=page.goto(url,wait_until="domcontentloaded",timeout=18000)
             if res and res.status>=400: raise RuntimeError("browser HTTP "+str(res.status))
@@ -288,13 +313,17 @@ def browser_page(url,max_pages=1,trace=None):
             for number in range(2,max_pages+2):
                 page.wait_for_timeout(900)
                 html=page.content()
-                chunk=page.locator("a[href]").evaluate_all(LINKS_JS)
+                try: chunk=page.locator("a[href]").evaluate_all(LINKS_JS)
+                except Exception:  # the page replaced itself while being read
+                    page.wait_for_timeout(2500); html=page.content(); chunk=page.locator("a[href]").evaluate_all(LINKS_JS)
                 signature=tuple(sorted(a[0] for a in chunk))
                 if signature in signatures: break
                 signatures.add(signature); out.extend(chunk)
-                nxt=next_control(page,number) if number<=max_pages else None
-                if nxt is None: break
-                try: nxt.click(timeout=4000)
+                if number>max_pages: break
+                nxt=next_control(page,number)
+                try:
+                    if nxt is None: page.evaluate("window.scrollTo(0, document.body.scrollHeight)")  # infinite scroll
+                    else: nxt.click(timeout=4000)
                 except Exception: break  # keep the pages already read; never claimed complete
             if trace is not None:
                 # Script-only links and pager markup, to write a parser from.
@@ -372,13 +401,15 @@ def detail_fields(src,url,label,args):
     j=next(structured(h.jsonld),{})
     if args.browser and not j and len(norm(" ".join(h.body)))<350:
         h=browser_page(url); j=next(structured(h.jsonld),{})
-    title=norm(str(j.get("title") or next((v for v in h.h1 if v and not POSTING.fullmatch(v)),label)))
+    name,whole,card_end,_=card(src,label)
+    title=norm(str(j.get("title") or (name if src.get("card_title") else next((v for v in h.h1 if v and not POSTING.fullmatch(v)),label))))
     desc=clean_html(j.get("description")) or "\n".join(h.body)
     org=j.get("hiringOrganization",{})
     company=org.get("name","") if isinstance(org,dict) else ""
     if src.get("shared") and employer_key(company)!=employer_key(src["company"]): return title,None
     if not src.get("portal"): company=src["company"]
-    if not j and (len(norm(desc))<180 or not TECH.search(title+" "+label)): raise RuntimeError("detail unavailable")
+    if not j and len(norm(desc))<180: raise RuntimeError("detail unavailable")
+    if src.get("card_title"): desc=whole+"\n"+desc  # the card carries required experience and contract type
     jid=j.get("identifier",{})
     number=jid.get("value","") if isinstance(jid,dict) else jid
     if not number:
@@ -386,7 +417,7 @@ def detail_fields(src,url,label,args):
         number=next((q[k][0] for k in ("annoId","id","jobId","rec_idx","recruitId") if k in q),"")
         if not number: number=urllib.parse.urlsplit(url).path.rstrip("/").split("/")[-1]
     return title,dict(text=desc,company=company,location=location_of(j) or location_text(desc),
-                      number=number,posted=j.get("datePosted",""),deadline=j.get("validThrough"),
+                      number=number,posted=j.get("datePosted",""),deadline=j.get("validThrough") or card_end,
                       employment=j.get("employmentType",""),official=not src.get("portal") or bool(src.get("public")))
 
 def collect_source(src,args,sheet=None):
@@ -395,12 +426,12 @@ def collect_source(src,args,sheet=None):
     # New lists first. Prior confirmed rows are not opened again when the list
     # itself identifies the same public URL with the same title.
     existing=sheet.read(DB,"A:S")[1:] if sheet else []
-    scan=items if complete and all(x[2] is not None for x in items) else sorted(items,key=lambda x: (not (TECH.search(x[1]) and JUNIOR.search(x[1])),not TECH.search(x[1])))[:args.max_details]
+    scan=items if complete and all(x[2] is not None for x in items) else sorted(items,key=lambda x: (not (TECH.search(x[1]) and JUNIOR.search(x[1])),not TECH.search(x[1])))[:max(args.max_details,src.get("max_details",0))]
     for url,label,info in scan:
         if not TECH.search(label) and not JUNIOR.search(label) and info is None:
             continue
         lazy=info is not None and (info.get("_detail") or info.get("_page"))
-        if (info is None or lazy) and any(len(r)>4 and r[4] and canonical(str(r[4]))==canonical(url) and key(r[3])==key(label) for r in existing):
+        if (info is None or lazy) and any(len(r)>4 and r[4] and canonical(str(r[4]))==canonical(url) and key(r[3]) in (key(label),key(card(src,label)[0])) for r in existing):
             duplicates+=1; continue
         try:
             if lazy:
@@ -417,7 +448,10 @@ def collect_source(src,args,sheet=None):
                 if not norm(extra.get("text")): raise RuntimeError("detail unavailable")
                 fields.update({k:v for k,v in extra.items() if v})
             elif info is not None: title=label; fields=info
-            else: title,fields=detail_fields(src,url,label,args)
+            else:
+                if src.get("card_title") and card(src,label)[3]:
+                    review.append({"url":url,"title":label,"reason":"마감 표시"}); continue
+                title,fields=detail_fields(src,url,label,args)
             if fields is None:
                 review.append({"url":url,"title":label,"reason":"공용 포털 소속 미확인"}); continue
             details+=1; row,why=row_for(src,url,title,**fields)
@@ -437,7 +471,7 @@ def collect_source(src,args,sheet=None):
             # candidate even if detail access failed, without inventing employer/location.
             if not src.get("portal") and not src.get("shared") and TECH.search(label) and JUNIOR.search(label):
                 location=(info or {}).get("location") or next((m.group(0) for m in KR.finditer(label)), "")
-                row,_=row_for(src,url,label,label,location=location)
+                row,_=row_for(src,url,card(src,label)[0] if src.get("card_title") else label,label,location=location,deadline=card(src,label)[2])
                 if row:
                     row[17]="공식 목록만 확인; 상세/접수/자격 미확인"
                     found+=1; candidates.append(row)
@@ -486,10 +520,10 @@ def audit(sources,args):
         state="접근 실패" if not loaded else "전체 확인" if complete else "링크 확보" if items else "링크 미확보"
         r={"day":s["day"],"company":s["company"],"state":state,"links":len(items),"complete":complete,"errors":errors,
            "sample":[[u,norm(l)[:80]] for u,l,_ in items[:2]],**args.trace}
-        if items: r.pop("json",None); r.pop("scripted",None)
+        if items: r.pop("json",None); r.pop("scripted",None); r.pop("calls",None)
         elif r.get("scripted"):
             # Keep rows that carry an id; drop the menu.
-            r["scripted"]=[x for x in r["scripted"] if re.search(r"\d{3,}",x)][:6] or r["scripted"][:12]
+            r["scripted"]=[x for x in r["scripted"] if re.search(r"\d{3,}|Korea|한국",x) and "menu" not in x][:8] or r["scripted"][:12]
         out.append(r); print("AUDIT "+json.dumps(r,ensure_ascii=False),flush=True)
         Path(args.report).write_text(json.dumps(out,ensure_ascii=False,indent=2),encoding="utf-8")
     totals={}
@@ -536,7 +570,7 @@ def main():
         reports.append(result)
         Path(args.report).write_text(json.dumps(reports,ensure_ascii=False,indent=2),encoding="utf-8")
         print(s["company"],result["status"],"found",result["found"],"saved",result["saved"],"detail",result["details"],"|",result["reason"][:300],flush=True)
-        for c in result.get("candidates",[]): print("CAND "+json.dumps([c[1],c[3],c[8],c[10],c[12],c[14],c[18].rsplit(" | ",1)[-1]],ensure_ascii=False),flush=True)
+        for c in result.get("candidates",[]): print("CAND "+json.dumps([c[1],c[3],c[8],c[10],c[12],c[14],c[18].rsplit(" | ",1)[-1],re.findall(r"[^.\n]{0,25}(?:\d+\s*년|\d+\+?\s*years)[^.\n]{0,25}",c[13])[:2]],ensure_ascii=False),flush=True)
         if not sheet:
             for c in result.get("review",[])[:12]: print("SKIP "+json.dumps([result["company"],norm(c["title"])[:70],c["reason"]],ensure_ascii=False),flush=True)
     if not selected:

@@ -163,7 +163,32 @@ def jumpit(src, api, read):
     return list(out.values()), len(seen) == total
 
 
-ADAPTERS = {"ashby": ashby, "amazon": amazon, "pcsx": pcsx, "workday": workday, "jumpit": jumpit}
+def oracle(src, api, read):
+    """Oracle Recruiting Cloud: pick the Korea value of the location facet, then page."""
+    base = f"https://{api['host']}/hcmRestApi/resources/latest/recruitingCEJobRequisitions?onlyData=true&expand=requisitionList.secondaryLocations,flexFieldsFacet.values&finder=findReqs;siteNumber={api['site']},"
+    def ask(rest):
+        items = need(get_json(read, base + rest).get("items"), list, "Oracle schema")
+        return need(items[0] if items else None, dict, "Oracle result")
+    first = ask("facetsList=LOCATIONS,limit=1,sortBy=POSTING_DATES_DESC")
+    places = need(first.get("locationsFacet"), list, "Oracle location facet")
+    ids = [str(p["Id"]) for p in places if KOREA.match(str(p.get("Name", "")).strip())]
+    if not ids:
+        raise SchemaError("no Korea location facet among " + str(len(places)))
+    out = {}; total = None; offset = 0
+    while total is None or offset < total:
+        d = ask(f"facetsList=LOCATIONS,limit=25,offset={offset},sortBy=POSTING_DATES_DESC,selectedLocationsFacet={ids[0]}")
+        jobs = need(d.get("requisitionList"), list, "Oracle requisitions"); total = need(d.get("TotalJobsCount"), int, "Oracle total")
+        if not jobs:
+            break
+        for j in jobs:
+            places = [j.get("PrimaryLocation")] + [x.get("Name") for x in j.get("secondaryLocations") or []]
+            out[str(j["Id"])] = (api["page"] + str(j["Id"]) + "/", j["Title"], dict(text="", company=src["company"],
+                                 location="한국 " + "; ".join(x for x in places if x), number=str(j["Id"]), posted=j.get("PostedDate") or "", official=True, _page=True))
+        offset += len(jobs)
+    return list(out.values()), len(out) == total
+
+
+ADAPTERS = {"oracle": oracle, "ashby": ashby, "amazon": amazon, "pcsx": pcsx, "workday": workday, "jumpit": jumpit}
 
 
 def fetch(src, read):
