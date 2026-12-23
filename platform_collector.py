@@ -346,6 +346,8 @@ def discover(src,args):
                     return bool(value and re.search(r'name=["\']'+re.escape(field)+r'["\'][^>]*value=["\']'+re.escape(value)+r'["\']',raw))
                 if echoes("keyword") and echoes("disableEmpHopeGbn"):success+=1
                 else:errors.append("검색 0건 응답이나 필터 적용 미확인")
+            elif src["key"]=="kead" and re.search(r'<span class="cnt">\s*0\s*건\s*</span>',raw) and parse_qs(urlsplit(listing).query).get("searchKeyword"):
+                success+=1
             else:errors.append("목록 링크 미확보")
         except Exception as e:
             errors.append(db_error(e))
