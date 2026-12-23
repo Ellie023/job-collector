@@ -16,7 +16,7 @@ def posting(title="백엔드 엔지니어(신입)", company="테스트기업", b
 URL="https://www.wanted.co.kr/wd/12345"
 class PlatformTests(unittest.TestCase):
     def test_all_sources(self):
-        self.assertEqual(len(sources()),11)
+        self.assertEqual(len(sources()),12)
         self.assertEqual(sum(s["disability"] for s in sources()),6)
     def test_tracking_and_security(self):
         s=source("사람인")

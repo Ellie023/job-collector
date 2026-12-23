@@ -13,6 +13,7 @@ import urllib.parse
 from functools import lru_cache
 from pathlib import Path
 from deadline_sources import LISTINGS
+from platform_sources import superrookie_row_ids
 
 ROOT = Path(__file__).parent
 KST = dt.timezone(dt.timedelta(hours=9))
@@ -30,7 +31,7 @@ BOARDS = (
     ("jobkorea", "jobkorea.co.kr", re.compile(r"/GI_Read/(\d+)", re.I)),
     ("jasoseol", "jasoseol.com", re.compile(r"/(?:recruit|recruitment|career)/(\d+)")),
     ("wanted", "wanted.co.kr", re.compile(r"/wd/(\d+)")),
-    ("superrookie", "superookie.com", re.compile(r"/jobs/([\w-]+)")),
+    ("superrookie", "superookie.com", re.compile(r"/jobs/([0-9a-f]{24})(?![\w-])", re.I)),
     ("linkareer", "linkareer.com", re.compile(r"/activity/(\d+)")),
     ("catch", "catch.co.kr", re.compile(r"/RecruitInfoDetails/(\d+)", re.I)),
     ("jumpit", "jumpit.saramin.co.kr", re.compile(r"/position/(\d+)")),
@@ -96,13 +97,13 @@ def board_ids(text):
             if host == domain or host.endswith("."+domain):
                 m = pattern.search(url)
                 if m:
-                    out.add((name, m[1]))
+                    out.add((name, m[1].lower()))
     return out
 
 def posting_ids(row):
     """Board numbers from E and S, plus the official URL in E keyed by its host."""
     official = _get(row, 4)
-    out = board_ids(official+" "+_get(row, 18))
+    out = board_ids(official+" "+_get(row, 18)) | {("superrookie", n) for n in superrookie_row_ids(row)}
     if official.startswith("http") and not board_ids(official):
         out.add((urllib.parse.urlsplit(official).hostname, _canonical(official)))
     return out
@@ -118,6 +119,8 @@ def classify(old, new, *, bulk=False, extra=lambda row: set(), today=None):
     """bulk=True: one URL may announce several roles, so an equal URL also needs an equal title."""
     if _get(old, 0) and _get(old, 0) == _get(new, 0):
         return "duplicate"
+    if superrookie_row_ids(old) & superrookie_row_ids(new):
+        return "duplicate"  # One Superookie number is one role, even if it was retitled.
     title = same_title(_get(old, 3), _get(new, 3))
     mine, theirs = posting_ids(new) | extra(new), posting_ids(old) | extra(old)
     linked = {_canonical(u) for u in urls(_get(old, 18))}

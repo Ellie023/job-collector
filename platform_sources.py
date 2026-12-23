@@ -1,7 +1,7 @@
 """Public listing entrypoints. Bounded queries, never claim complete coverage."""
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 from pathlib import Path
-import json
+import json, re
 TECH_WORDS = ("백엔드","서버","클라우드","인프라","DevOps","SRE","플랫폼","시스템","전산","네트워크","보안","데이터","AI","SW","임베디드","QA","기술지원","IT운영","아키텍처")
 DISABLED_WORDS = ("장애인", "장애인 특별채용", "장애인 제한경쟁")
 def query(url, **p): return url + ("&" if "?" in url else "?") + urlencode(p)
@@ -19,6 +19,19 @@ SARAMIN_HOST=["www.saramin.co.kr","m.saramin.co.kr","saramin.co.kr"]
 JK_HOST=["www.jobkorea.co.kr","m.jobkorea.co.kr","jobkorea.co.kr"]
 JAS_HOST=["jasoseol.com","secure.jasoseol.com"]
 WANTED_HOST=["www.wanted.co.kr","recruit.wanted.co.kr"]
+SUPERROOKIE_HOSTS=("www.superookie.com","superookie.com")
+SUPERROOKIE_PATH=r"/jobs/[0-9a-f]{24}/?"
+def superrookie_id(url):
+    """Strict public posting ID; ignore tracking but reject unrelated hosts/paths."""
+    try:p=urlsplit(url)
+    except ValueError:return ""
+    if p.scheme!="https" or p.hostname not in SUPERROOKIE_HOSTS or not re.fullmatch(SUPERROOKIE_PATH,p.path,re.I):return ""
+    return p.path.strip("/").split("/")[-1].lower()
+def superrookie_row_ids(row):
+    def get(i):return str(row[i] or "") if len(row)>i else ""
+    ids={superrookie_id(u.rstrip(").,")) for u in re.findall(r"https?://[^\s;|<>]+",get(4)+" "+get(18))}
+    if get(0).startswith("superrookie-") and re.fullmatch(r"[0-9a-f]{24}",get(2),re.I):ids.add(get(2).lower())
+    return ids-{""}
 IT_GROUPS="94,160,161,172,173,174,162,175,176,177,178,163,179,180,181,182,164,165,166,167,168,169,170,171"
 def sources():
     base=[
@@ -39,4 +52,8 @@ def sources():
         item["hosts"]=[urlsplit(item["url"]).hostname,*item.get("hosts",[])]
     base.append(make("기업 공식 페이지(장애인 IT)","company",[x["url"] for x in core],"",list(dict.fromkeys(h for x in core for h in x["hosts"])),disability=True,official=True))
     base[-1]["companies"]=core
+    # Append only: artifact names use the matrix index; never shift existing recovery IDs.
+    base.append(make("슈퍼루키","superrookie",["https://www.superookie.com/jobs/search"],
+                     SUPERROOKIE_PATH,list(SUPERROOKIE_HOSTS)))
     return base
+
