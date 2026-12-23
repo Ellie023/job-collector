@@ -17,6 +17,7 @@ from collector import (ROOT, DB, COVER, HISTORY, HEAD, HTML, Sheet, canonical,
                        deadline_serial, now, stamp, norm, structured, links,
                        db_error, CLOSED)
 import deep_adapters
+from platform_sources import superrookie_row_ids
 
 TASK = "요일별 심층 탐색"
 DAYS = {"mon": 1, "tue": 2, "wed": 3, "thu": 4, "fri": 5}
@@ -202,6 +203,7 @@ def same_or_suspect(a,b):
     # conservative duplicate/suspect. Different roles under one bulk recruitment are separate.
     get=lambda r,i: str(r[i] or "") if len(r)>i else ""
     if get(a,0) and get(a,0)==get(b,0): return True
+    if superrookie_row_ids(a) & superrookie_row_ids(b): return True
     ta,tb=key(get(a,3)),key(get(b,3))
     equal_role=bool(ta and ta==tb)
     company=employer_key(get(a,1))==employer_key(get(b,1))
@@ -597,3 +599,4 @@ def main():
         Path(args.report).write_text("[]",encoding="utf-8")
     return 3 if any(r.get("store_error") for r in reports) else 2 if any(r["status"]!="검색 성공" for r in reports) else 0
 if __name__=="__main__": sys.exit(main())
+

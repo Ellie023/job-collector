@@ -6,7 +6,7 @@ from urllib.parse import urlsplit, urljoin, parse_qs, urlencode
 from urllib.request import Request, urlopen
 from urllib.error import HTTPError
 from collector import HTML, Sheet, HEAD, DB, COVER, HISTORY, TECH, JUNIOR, FRONT, norm, structured, now, stamp, deadline_serial, db_error as core_db_error, browser_links
-from platform_sources import sources, TECH_WORDS
+from platform_sources import sources, TECH_WORDS, superrookie_id, superrookie_row_ids
 from platform_api import discover_api
 from platform_report import ReportError, load_key, write_recovery, read_recovery
 TASK="플랫폼 및 공공 IT 채용 수집"
@@ -96,6 +96,7 @@ def fetch_page(url, timeout=18):
         p.final_url=r.geturl()
         return p,text
 def source_number(key,url):
+    if key=="superrookie":return superrookie_id(url)
     p=urlsplit(url);q=parse_qs(p.query)
     param={"saramin":"rec_idx","alio":"idx","work24":"wantedAuthNo","incruit":"job","kead":"bbsCnId"}.get(key)
     if param and q.get(param): return q[param][0]
@@ -106,6 +107,7 @@ def canonical_detail(src,url):
     if p.scheme!="https" or p.hostname not in src["hosts"] or not re.search(src["detail"],url,re.I): return None
     k=src["key"]; n=source_number(k,url)
     if not n: return None
+    if k=="superrookie": return f"https://www.superookie.com/jobs/{n}"
     if k=="saramin": return f"https://m.saramin.co.kr/job-search/view?rec_idx={n}"
     if k=="jobkorea": return f"https://www.jobkorea.co.kr/Recruit/GI_Read/{n}"
     if k=="jasoseol": return f"https://jasoseol.com/recruit/{n}"
@@ -170,6 +172,14 @@ def classify_detail(src,url,label,page):
     company=norm(str(org.get("name",""))) if isinstance(org,dict) else ""
     jd=norm(re.sub("<[^>]+>"," ",str(job.get("description") or "")))
     qual="";loc="";kind="";posted="";date=""
+    if key=="superrookie":
+        # Direct responses were blocked during integration. Accept only explicit
+        # posting-level structured evidence; do not invent selectors or infer from snippets.
+        if not job or not job.get("title") or not company or not jd:
+            return None,"슈퍼루키 원문 구조 미확인"
+        if "주니어경력" in title or "주니어경력" in str(job.get("employmentType","")):
+            return None,"경력 전용 여부 검토 필요"
+        qual=str(job.get("qualifications") or "")
     if key=="saramin":
         # Mobile uses "title" rather than og:title; both are public posting metadata.
         meta=page.meta.get("og:title") or page.meta.get("title","")
@@ -240,7 +250,11 @@ def classify_detail(src,url,label,page):
         addresses=[x for x in addresses if isinstance(x,dict)]
         foreign=[a for a in addresses if a.get("addressCountry") and str(a["addressCountry"]).upper() not in ("KR","KOR","KOREA","SOUTH KOREA","REPUBLIC OF KOREA","한국","대한민국")]
         if addresses and len(foreign)==len(addresses):return None,"해외 근무 제외"
-        loc=loc or (jobkorea_location(page,[a for a in addresses if a not in foreign]) if key=="jobkorea" else "; ".join(norm(str(a.get("addressRegion",""))+" "+str(a.get("addressLocality",""))) for a in addresses if a not in foreign).strip("; "))
+        if key=="superrookie":
+            loc="; ".join(dict.fromkeys(norm(" ".join(str(a.get(k) or "") for k in
+                ("addressRegion","addressLocality","streetAddress"))) for a in addresses if a not in foreign)).strip("; ")
+        else:
+            loc=loc or (jobkorea_location(page,[a for a in addresses if a not in foreign]) if key=="jobkorea" else "; ".join(norm(str(a.get("addressRegion",""))+" "+str(a.get("addressLocality",""))) for a in addresses if a not in foreign).strip("; "))
         kinds=job.get("employmentType") or ""
         kind=kind or ", ".join(str(x) for x in kinds) if isinstance(kinds,list) else kind or str(kinds)
         kind={"FULL_TIME":"정규직","INTERN":"인턴","CONTRACTOR":"계약직","TEMPORARY":"기간제"}.get(kind,kind)
@@ -250,6 +264,7 @@ def classify_detail(src,url,label,page):
         if isinstance(exp,dict):exp=months_experience(exp.get("monthsOfExperience"))
         elif isinstance(exp,str):exp=labeled_experience(exp)
         qual=norm((qual+" "+str(exp)).strip())
+    if key=="superrookie" and experience_conflict(jd+" "+qual):return None,"경력 필수 또는 상충"
     if key=="jobkorea" and not loc:loc=jobkorea_location(page,[])
     # Strong evidence from actual detail, not mixed list text or general navigation.
     if key=="wanted":
@@ -294,7 +309,7 @@ def identity_sources():return sources()
 def identities(r):
     """Recognize both previous ChatGPT IDs and links in S; no changes to old rows."""
     def val(i):return str(r[i] or "") if i<len(r) else ""
-    out=set()
+    out={("superrookie",n) for n in superrookie_row_ids(r)}
     for s in identity_sources():
         if s["key"]=="company":continue
         k=s["key"]
@@ -438,6 +453,8 @@ def discover(src,args):
             if is_blocked(e):blocked.add(urlsplit(listing).hostname)
         time.sleep(.35)
     # Search provider is complementary and never treated as official complete coverage.
+    if src["key"]=="superrookie" and blocked:
+        return [],errors,attempts,success
     if os.getenv("BRAVE_SEARCH_API_KEY"):
         for word in TECH_WORDS[:args.max_queries]:
             try:found.update(search_api(src,word))
@@ -632,3 +649,4 @@ if __name__=="__main__":
         # No exception message or traceback in public Action logs.
         print("실행 오류",db_error(e),file=sys.stderr)
         sys.exit(3)
+

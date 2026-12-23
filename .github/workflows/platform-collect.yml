@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       source:
-        description: 'Exact source name (blank: all 11)'
+        description: 'Exact source name (blank: all 12)'
         type: string
         default: ''
       write:
@@ -39,6 +39,8 @@ jobs:
           requested=os.getenv("REQUESTED_SOURCE","")
           selected=[{"id":i,"name":s["name"]} for i,s in enumerate(sources()) if not requested or s["name"]==requested]
           if not selected:raise SystemExit("unknown source")
+          # In PRs give newly appended sources earlier smoke feedback without changing checkpoint IDs.
+          if os.getenv("GITHUB_EVENT_NAME")=="pull_request":selected.reverse()
           with open(os.environ["GITHUB_OUTPUT"],"a") as f:f.write("matrix="+json.dumps({"include":selected},ensure_ascii=False)+"\n")
           PY
   collect:
@@ -144,3 +146,4 @@ jobs:
       - name: Remove local report files
         if: always()
         run: rm -f platform-report.json platform-report.json.tmp platform-recovery.enc previous/platform-recovery.enc
+
