@@ -21,7 +21,6 @@ def run(src, args, db):
     before = count(); saved = 0
     for row in rows:
         new = db.save(row); saved += new
-        print("SAVED" if new else "DUPLICATE", json.dumps([row[1], row[3], row[4]], ensure_ascii=False), flush=True)
     middle = count()
     again = d.collect_source(src, args, db)
     after = count()
