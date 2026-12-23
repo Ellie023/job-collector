@@ -59,9 +59,16 @@ class Page(HTML):
         if self.heading and self.heading[0]==tag:
             self.headings.append(norm(" ".join(self.heading[1])));self.heading=None
         super().handle_endtag(tag)
+def open_with_retry(req,timeout):
+    """One retry for dropped connections only. An HTTP answer (403, 404, 500) is final."""
+    try:return urlopen(req,timeout=timeout)
+    except HTTPError:raise
+    except OSError:
+        time.sleep(3)
+        return urlopen(req,timeout=timeout)
 def fetch_page(url, timeout=18):
     req=Request(url, headers={"User-Agent":"CareerMonitor/1.0 (personal job search; low frequency)","Accept":"text/html"})
-    with urlopen(req,timeout=timeout) as r:
+    with open_with_retry(req,timeout) as r:
         if r.getcode() != 200: raise RuntimeError("HTTP "+str(r.getcode()))
         data=r.read(7_000_000)
         charset=r.headers.get_content_charset()

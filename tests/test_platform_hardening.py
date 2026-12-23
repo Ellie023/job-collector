@@ -3,7 +3,7 @@ import re, sys, unittest
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
-from urllib.error import HTTPError
+from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qs, urlsplit
 sys.path.insert(0,str(Path(__file__).parent))
 import platform_collector as pc
@@ -96,6 +96,16 @@ class Limits(unittest.TestCase):
             pc.discover(src,args(max_queries=17))
         hosts=[urlsplit(u).hostname for u in calls]
         self.assertGreater(len(hosts),10);self.assertEqual(len(hosts),len(set(hosts)))
+class Retry(unittest.TestCase):
+    def attempts(self,effect):
+        with patch("platform_collector.urlopen",side_effect=effect) as u,patch("platform_collector.time.sleep"):
+            try:pc.open_with_retry("req",1)
+            except OSError:pass
+        return u.call_count
+    def test_only_connection_errors_retry_once(self):
+        self.assertEqual(self.attempts([URLError("reset"),"ok"]),2)
+        self.assertEqual(self.attempts([TimeoutError(),TimeoutError(),"ok"]),2)
+        self.assertEqual(self.attempts([HTTPError("u",403,"",{},None),"ok"]),1)
 class Duplicates(unittest.TestCase):
     def test_kinds(self):
         new=row(number="2")

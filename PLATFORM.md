@@ -51,7 +51,7 @@ GitHub Actions: Platform and public IT job collection. 예약은 06:30 KST, 처�
 - 이 검증은 명시적 실제 상세 URL을 통한 Actions 저장 검증이다. 원티드 등 나머지 출처의 독립 목록 탐색/전수 수집, 인증 API, 새 matrix 전체 예약 실행은 아직 미검증. 임시 테스트 workflow는 제거하고 Draft PR 유지.
 
 ## 안정화 (PR #3 후속)
-단위 테스트로 재현한 뒤 수정했다(`tests/test_platform_hardening.py`). 실제 사이트와 DB에 대한 재검증은 아직 하지 않았다.
+단위 테스트로 재현한 뒤 수정했다(`tests/test_platform_hardening.py`). 실제 사이트는 PR smoke 실행(출처별 목록 2개, 상세 3건, 저장 없음)으로만 확인했고, 이 workflow의 DB 저장은 아직 검증하지 않았다.
 - 경력: `경력 3~5년`, `경력 3년↑`, 라벨 없는 `3년 이상`, `신입 불가`, JSON-LD `monthsOfExperience`를 경력 필수로 판정한다.
 - 장애인 전형: `장애인 채용 플랫폼 개발`처럼 제품을 설명하는 문구는 전형 근거로 보지 않는다.
 - 검색 범위: 고용24와 KEAD는 URL 상한에 걸려 뒤쪽 키워드 9개가 검색되지 않았다. 모든 키워드를 먼저 한 번씩 조회하고 workflow 상한을 38로 올렸다.
@@ -62,3 +62,5 @@ GitHub Actions: Platform and public IT job collection. 예약은 06:30 KST, 처�
 - 시간: `--time-budget`으로 목록 조회를 55%까지만 쓰고, 강제 종료 전에 이력을 기록한다.
 - 종료코드: 2는 의도된 부분 확인, 3은 실행/DB 오류. 둘 다 Actions에서는 실패로 표시되며 실행 요약 표에서 구분한다.
 - PR에서는 저장 없는 소규모 smoke 실행을 하며, 이때만 종료코드 2를 통과로 처리한다. `platform-collect.yml`은 이 변경 전까지 한 번도 실행된 적이 없다.
+- 연결 끊김과 시간 초과는 3초 뒤 한 번만 재시도한다. HTTP 응답(403 등)은 재시도하지 않는다.
+- [smoke 실행 51233270041](https://github.com/Ellie023/job-collector/actions/runs/51233270041): 11개 job 완료. 후보 5건(잡코리아 3, 사람인 장애인 2). 원티드·자소설닷컴은 러너에서 403.
