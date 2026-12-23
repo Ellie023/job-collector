@@ -5,9 +5,14 @@ from pathlib import Path
 from urllib.parse import urlsplit, urljoin, parse_qs, urlencode
 from urllib.request import Request, urlopen
 from urllib.error import HTTPError
-from collector import HTML, Sheet, HEAD, DB, COVER, HISTORY, TECH, JUNIOR, FRONT, norm, structured, now, stamp, deadline_serial, db_error, browser_links
+from collector import HTML, Sheet, HEAD, DB, COVER, HISTORY, TECH, JUNIOR, FRONT, norm, structured, now, stamp, deadline_serial, db_error as core_db_error, browser_links
 from platform_sources import sources, TECH_WORDS
 TASK="플랫폼 및 공공 IT 채용 수집"
+def db_error(exc):
+    # Never expose request URLs, response bodies, or credentials.
+    if isinstance(exc, HTTPError):
+        return f"HTTPError HTTP {exc.code}"
+    return core_db_error(exc)
 JUNIOR_EVIDENCE=re.compile(r"신입|인턴|경력\s*(?:무관|제한\s*없음)|경력\s*관계없음|초급|졸업\s*예정|\b(?:intern|internship|entry.level|graduate|new.grad)\b",re.I)
 TECH_EXTRA=re.compile(r"전산|정보화|정보통신|기술지원|IT\s*(?:운영|지원|헬프데스크|개발)|\bIT\b|SW개발|가상화|스토리지|ERP|M365",re.I)
 STRONG=re.compile(r"백엔드|backend|클라우드|cloud|인프라|서버|server|분산|스토리지|DevOps|SRE|가상화|Docker|Kubernetes|FastAPI|플랫폼 엔지니어",re.I)
