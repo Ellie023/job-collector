@@ -297,7 +297,7 @@ def browser_links(src,max_pages):
 
 def collect(src, args, sheet):
     errors=[]; found=0; details=0; saved=0; candidates=[]; review=[]; store_error=False
-    jobs=None; complete=False; unread=0
+    jobs=None; complete=False; unread=0; nontech=0
     if src["company"] in API_SOURCES:
         listed,complete,problem=load_listing(src["company"])
         if problem: errors.append(problem) # Fall back to the page's own links below.
@@ -323,7 +323,10 @@ def collect(src, args, sheet):
             text=job.get("description") or "\n".join(page.body)
             # English years of experience only from the posting itself, not from a whole page.
             limit,why=eligibility.strictest(eligibility.graduation_check(title,text),eligibility.experience_check(row[3],job.get("description"))) if row else ("","")
-            if row and not read:
+            if row and row[14]=="하":
+                # Assistant or contract work without a technical title: counted, never stored.
+                nontech+=1; limit,why="제외","비기술 직무"
+            elif row and not read:
                 unread+=1
                 if not limit: limit,why="검토","상세 본문 미확인"
             if limit:
@@ -352,8 +355,8 @@ def collect(src, args, sheet):
     else: status="부분 확인" if total or complete else "접근 실패"
     if jobs is None: scope=f"공식 상세 링크 {total}개; "+("페이지/필터 전체범위 미검증" if total else "목록을 읽지 못함(공고 없음 아님)")
     else: scope=f"공개 목록 API {total}건"+("(IT 직군)" if src["company"] in IT_ONLY else "")+("; 전 건 수신" if complete else "; 일부 페이지 누락")+(f"; 상세 본문 미확인 {unread}건" if unread else "")
-    reason=f"{scope}; 잠정 후보 {found}건; "+" | ".join(errors[:5])
-    result={"company":src["company"],"status":status,"detail_links":total,"found":found,"details":details,"saved":saved,"reason":reason,"store_error":store_error,"candidates":candidates,"review":review}
+    reason=f"{scope}; 잠정 후보 {found}건; "+(f"비기술 제외 {nontech}건; " if nontech else "")+" | ".join(errors[:5])
+    result={"company":src["company"],"status":status,"detail_links":total,"found":found,"details":details,"nontech":nontech,"saved":saved,"reason":reason,"store_error":store_error,"candidates":candidates,"review":review}
     if sheet:
         try: sheet.record(src["company"],status,found if total or complete else "미확인",details,reason,saved)
         except Exception as exc: raise RuntimeError("DB 이력 저장 오류: "+db_error(exc)) from None
@@ -397,6 +400,6 @@ def main():
         except Exception as e:
             r={"company":src["company"],"status":"실행 오류","reason":str(e)[:500]}
         results.append(r); Path(a.report).write_text(json.dumps(results if a.show_candidates else [public_result(x) for x in results],ensure_ascii=False,indent=2),encoding="utf-8")
-        print(r["company"],r["status"],"links",r.get("detail_links","미확인"),"details",r.get("details","미확인"),"found",r.get("found","미확인"),"saved",r.get("saved","미확인"),flush=True)
+        print(r["company"],r["status"],"links",r.get("detail_links","미확인"),"details",r.get("details","미확인"),"found",r.get("found","미확인"),"nontech",r.get("nontech","미확인"),"saved",r.get("saved","미확인"),flush=True)
     return exit_code(results)
 if __name__=="__main__": sys.exit(main())

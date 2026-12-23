@@ -60,6 +60,25 @@ class CoreListing(unittest.TestCase):
         r = self.run_source([job()], detail=f"<h1>백엔드 개발자</h1><p>{BODY}</p><p>지원자격: 2026년 8월 졸업예정자</p>")
         self.assertEqual(r["found"], 0)
 
+    def test_nontechnical_assistant_is_counted_not_stored(self):
+        title = "토스쇼핑 셀러 정책 검토 지원 어시스턴트"
+        for detail in (f"<h1>{title}</h1><p>{BODY}</p>", "<div id=root></div>"):
+            sheet = Mock()
+            r = self.run_source([job(title=title, career="", kind="단기계약직")], detail=detail, sheet=sheet)
+            self.assertEqual((r["status"], r["found"], r["nontech"]), ("검색 성공", 0, 1))
+            self.assertIn("비기술 제외 1건", r["reason"])
+            sheet.save.assert_not_called(); sheet.hold.assert_not_called()
+
+    def test_technical_assistant_is_kept(self):
+        r = self.run_source([job(title="백엔드 개발자 어시스턴트", career="", kind="계약직")], detail=f"<h1>백엔드 개발자 어시스턴트</h1><p>{BODY}</p>")
+        self.assertEqual((r["found"], r["nontech"]), (1, 0))
+
+    def test_nontechnical_rule_covers_html_sources(self):
+        listing = html('<a href="/jobs/1">운영지원 어시스턴트</a>')
+        with patch.object(c, "fetch", side_effect=[listing, html("<h1>운영지원 어시스턴트</h1>")]), patch.object(c.time, "sleep"):
+            r = c.collect(source("가비아"), ARGS, None)
+        self.assertEqual((r["found"], r["nontech"]), (0, 1))
+
     def test_statuses(self):
         self.assertEqual(self.run_source([], True)["status"], "검색 성공")
         self.assertEqual(self.run_source([job()], False)["status"], "부분 확인")
