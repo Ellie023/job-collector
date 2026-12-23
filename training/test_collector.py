@@ -1,5 +1,5 @@
 import unittest, urllib.error
-from training.collector import extract, visit, collect, retry_fetch
+from training.collector import extract, visit, collect, retry_fetch, expand, exit_code, summary
 
 class CollectorTests(unittest.TestCase):
     def test_scope_and_links(self):
@@ -74,4 +74,39 @@ class CollectorTests(unittest.TestCase):
         src=json.loads(SOURCES.read_text())
         self.assertEqual(len({s["id"] for s in src}),len(src))
         self.assertEqual({s["kind"] for s in src},{"bootcamp","semiconductor","experience"})
+    def test_www_redirect_is_same_site(self):
+        _,links=extract('<a href="https://www.example.com/course/1">교육과정 모집</a>',"https://example.com/")
+        self.assertEqual(links,["https://www.example.com/course/1"])
+    def test_password_page_reported_not_rendered(self):
+        r=visit("https://example.com/ai",lambda u:"<div>비공개 페이지 입니다. 비밀번호를 입력해 주세요.</div>",
+                lambda u:self.fail("browser must not run on a protected page"))
+        self.assertEqual(r["status"],"restricted")
+    def test_login_form_alone_is_not_restricted(self):
+        r=visit("https://example.com/",lambda u:"<div>비밀번호를 입력해 주세요</div>",
+                lambda u:"<p>클라우드 교육 모집 2026.12.03 ~ 2026.12.30</p>")
+        self.assertEqual((r["status"],r["method"]),("evidence","browser"))
+    def test_undated_menu_text_triggers_browser(self):
+        r=visit("https://example.com/",lambda u:"<div>모집중인 과정 SW AI 빅데이터</div>",
+                lambda u:"<p>클라우드 교육 모집 2026.12.03 ~ 2026.12.30</p>")
+        self.assertEqual(r["method"],"browser")
+    def test_links_found_only_by_browser_are_kept(self):
+        r=visit("https://example.com/",lambda u:"<div>app</div>",lambda u:'<a href="/view?wr_id=7">상세</a>')
+        self.assertEqual(r["links"],["https://example.com/view?wr_id=7"])
+    def test_retry_after_and_limit(self):
+        waits=[]
+        def getter(u): raise urllib.error.HTTPError(u,503,"unavailable",{"Retry-After":"60"},None)
+        with self.assertRaises(urllib.error.HTTPError): retry_fetch("https://example.com",getter,sleep=waits.append)
+        self.assertEqual(waits,[15,15])
+    def test_expand_dates(self):
+        import datetime as dt
+        self.assertEqual(expand("a={today}&b={today+10}",dt.date(2026,12,23)),"a=2026-12-23&b=2027-01-02")
+    def test_exit_code_and_summary(self):
+        def getter(u):
+            if u.endswith("/bad"): raise urllib.error.HTTPError(u,503,"unavailable",None,None)
+            return "<p>반도체 교육 모집 2020.01.01 ~ 2099.12.31</p>"
+        src=lambda *u: {"id":"t","kind":"experience","urls":["https://example.com/"+x for x in u]}
+        mixed=[collect(src("bad","good"),getter)]; dead=[collect(src("bad"),getter)]
+        self.assertEqual((exit_code(mixed),exit_code(mixed,True),exit_code(dead)),(0,2,1))
+        text=summary(mixed)
+        self.assertIn("access_error 503",text); self.assertIn("`open`",text)
 if __name__=="__main__": unittest.main()

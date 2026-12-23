@@ -25,7 +25,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: python -m unittest training.test_collector -v
+      - run: python -m unittest training.test_collector training.test_periods -v
   collect:
     needs: test
     runs-on: ubuntu-latest
