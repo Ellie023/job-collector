@@ -80,7 +80,7 @@ Never paste a key in a public PR or workflow log.
   this evidence is still history-only.
 - Rows whose employment type is `미확인` or blank are now rechecked.
 - Failure reasons are counted (`official_failures`, `auxiliary_failures`) without employers or URLs.
-- Exit codes: 0 full, 1 fatal, 2 partial, 3 rows were due but none verified, or a write failed.
+- Exit codes: 0 full, 2 partial, 3 run error, a write failed, or rows were due but none verified.
   The workflow shows 2 as a warning and fails on 1 and 3.
 - Mixed types such as `정규직/계약직 병기` are rechecked; contract-only rows are not.
 - `platform_is_channel`: the posting accepts applications only through the board

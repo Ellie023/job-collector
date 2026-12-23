@@ -22,6 +22,7 @@ concurrency:
   # Dry runs must not displace a queued production run (only one may wait per group).
   group: ${{ github.event_name == 'pull_request' && format('platform-pr-{0}', github.ref) || 'core-job-collector' }}
   cancel-in-progress: false
+  queue: max # Keep every waiting run; the default replaces the pending one.
 jobs:
   plan:
     runs-on: ubuntu-latest
@@ -126,8 +127,11 @@ jobs:
           # Bounded per-source timeout leaves time to archive checkpoint before job timeout.
           code=0
           timeout 16m python platform_collector.py "${args[@]}" || code=$?
-          # Exit 2 = partial by design. A smoke test only fails on real errors (3, 124, ...).
-          [[ "$EVENT_NAME" == "pull_request" && "$code" == 2 ]] && code=0
+          # Exit 2 = partial by design: visible warning. Real errors (3, 124, ...) still fail.
+          if [[ "$code" == 2 ]]; then
+            echo "::warning title=부분 완료::${REQUESTED_SOURCE}: 전체 범위를 확인하지 못했습니다. 실행 요약을 확인하세요."
+            code=0
+          fi
           exit "$code"
       - name: Summarize result (counts only)
         if: always()
