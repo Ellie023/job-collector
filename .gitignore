@@ -5,3 +5,7 @@ __pycache__/
 credentials*.json
 *service-account*.json
 report.json
+platform-report.json
+platform-report.json.tmp
+platform-recovery.enc
+.recovery-*
