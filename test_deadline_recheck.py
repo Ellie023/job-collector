@@ -16,7 +16,7 @@ class AuditTests(unittest.TestCase):
         self.assertEqual(evidence({"validThrough":"2026-12-23T11:00:00+09:00"},NOW,True)[1],"마감됨")
         self.assertIsNone(evidence({"jobStatus":"closed"},NOW,False)[1])
         self.assertIsNone(evidence({"validThrough":"2026-12-23T11:00:00+09:00","jobStatus":"open"},NOW,True)[1])
-        self.assertEqual(evidence({"jobStatus":"open"},NOW,True)[1],"접수중")
+        self.assertEqual(evidence({"jobStatus":"open"},NOW,True)[1],"접수 중")
     def test_identity(self):
         p=HTML(); p.jsonld=[{"@type":"JobPosting","title":"Backend Intern","url":"https://example.org/jobs/1"}]
         self.assertIsNotNone(exact_job(p,"https://example.org/jobs/1","Backend Intern"))
@@ -45,6 +45,23 @@ class AuditTests(unittest.TestCase):
         self.assertEqual(found,[])
         self.assertEqual(report["status"],"접근 실패")
         self.assertIn("API 미설정",report["reason"])
+    def test_auxiliary_revisit_only_trusted_exact_details(self):
+        row=pad(["id","카이트로닉스","50428756","소프트웨어 신입 개발자"])
+        row[18]="https://www.jobkorea.co.kr/Recruit/GI_Read/50428756 ; https://evil.example/job/1"
+        self.assertEqual(len(auxiliary_urls(row)),1)
+        def fetch(url,hosts):
+            page=HTML();page.feed("<h1>소프트웨어 신입 개발자 모집</h1><p>카이트로닉스</p><dt>마감일</dt><dd>2026.12.25(금)</dd>")
+            return url,page
+        attempts,confirmed=revisit_auxiliary(row,fetch)
+        self.assertEqual(attempts,1)
+        self.assertEqual(confirmed[0][1][0],parse_deadline("2026-12-25")[0])
+        self.assertIsNone(evidence({"jobStatus":"closed"},NOW,False)[1])
+    def test_preserve_precise_time_and_conflicting_evidence(self):
+        row=pad(["id","corp","1","Backend Intern"])
+        row[8]=parse_deadline("2026-12-23T16:00:00+09:00")[0]
+        self.assertNotIn("I",proposed(row,{"validThrough":"2026-12-23"},NOW))
+        changes=proposed(row,{"validThrough":"2026-12-23T10:00:00+09:00","jobStatus":"open"},NOW)
+        self.assertNotIn("I",changes); self.assertNotIn("J",changes)
     def test_unsafe_redirect(self):
         self.assertFalse(authorized("https://example.org.evil.net/job",{"example.org"}))
         self.assertFalse(authorized("http://example.org/job",{"example.org"}))
