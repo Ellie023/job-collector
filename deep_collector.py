@@ -7,6 +7,7 @@ import os
 import re
 import sys
 import time
+import urllib.error
 import urllib.request
 import urllib.parse
 from collections import defaultdict
@@ -82,10 +83,17 @@ def read_http(url, accept="text/html", timeout=10, limit=6_000_000, body=None):
     headers={"User-Agent":"Mozilla/5.0 CareerMonitor/1.0","Accept":accept}
     if body is not None: headers["Content-Type"]="application/json"
     req=urllib.request.Request(url,headers=headers,data=None if body is None else json.dumps(body).encode())
-    with urllib.request.urlopen(req,timeout=timeout) as r:
-        raw=r.read(limit+1)
-        if len(raw)>limit: raise RuntimeError("response exceeds size limit")
-        return raw.decode(r.headers.get_content_charset() or "utf-8",errors="replace"),r.geturl()
+    for wait in (15,40,None):
+        try:
+            with urllib.request.urlopen(req,timeout=timeout) as r:
+                raw=r.read(limit+1)
+                if len(raw)>limit: raise RuntimeError("response exceeds size limit")
+                return raw.decode(r.headers.get_content_charset() or "utf-8",errors="replace"),r.geturl()
+        except urllib.error.HTTPError as exc:
+            # Slow down when asked to; every other refusal is final.
+            asked=str(exc.headers.get("Retry-After") or "") if exc.headers else ""
+            if exc.code!=429 or wait is None or (asked.isdigit() and int(asked)>60): raise
+            time.sleep(max(wait,int(asked) if asked.isdigit() else 0))
 class ListingHTML(HTML):
     # Webtoon's official list uses show(id), rather than an href. The known
     # listing resolves that identifier to the public official detail URL.
@@ -241,6 +249,17 @@ def greenhouse_jobs(src):
         result.append((url,title,{"text":clean_html(j.get("content","")), "company":src["company"],"location":(j.get("location") or {}).get("name",""),"number":str(j.get("id","")),"official":True}))
     return result, total==len(jobs)==len(result)
 
+# Cards often use an empty overlay link; read its accessible name or the card heading.
+LINKS_JS = """(els) => els.map(e => {
+  const t = x => (x || '').trim();
+  let s = t(e.innerText) || t(e.getAttribute('aria-label')) || t(e.title);
+  if (!s && e.getAttribute('aria-labelledby')) s = t(e.getAttribute('aria-labelledby').split(/\\s+/).map(i => document.getElementById(i)?.innerText || '').join(' '));
+  if (!s || /^(learn more|view job|자세히 보기|상세보기|더보기)$/i.test(s)) {
+    const h = e.closest('li, article, tr, [role=listitem], [class*=card], [class*=tile]')?.querySelector('h1,h2,h3,h4,[class*=title]');
+    s = t(h?.innerText) || s;
+  }
+  return [e.href, s.replace(/^learn more about /i, '')];
+})"""
 NEXT = re.compile(r"^(?:다음|다음\s*페이지(?:로 이동)?|더\s*보기|Next(?: page)?|Load more|Show more)$",re.I)
 def next_control(page,number):
     # A named next/more control first, then the visible number of the next page.
@@ -269,7 +288,7 @@ def browser_page(url,max_pages=1,trace=None):
             for number in range(2,max_pages+2):
                 page.wait_for_timeout(900)
                 html=page.content()
-                chunk=page.locator("a[href]").evaluate_all("(els) => els.map(e => [e.href, (e.innerText||'').trim()])")
+                chunk=page.locator("a[href]").evaluate_all(LINKS_JS)
                 signature=tuple(sorted(a[0] for a in chunk))
                 if signature in signatures: break
                 signatures.add(signature); out.extend(chunk)
@@ -277,6 +296,10 @@ def browser_page(url,max_pages=1,trace=None):
                 if nxt is None: break
                 try: nxt.click(timeout=4000)
                 except Exception: break  # keep the pages already read; never claimed complete
+            if trace is not None:
+                # Script-only links and pager markup, to write a parser from.
+                trace["scripted"]=page.evaluate("""() => [...document.querySelectorAll('[onclick],a[href^="javascript:"]')].map(e => (e.getAttribute('onclick')||e.getAttribute('href')).slice(0,90)+' | '+(e.innerText||'').trim().slice(0,40)).slice(0,400)""")
+                trace["pager"]=page.evaluate("""() => [...document.querySelectorAll('a,button,li')].filter(e => /^(2|다음|next|더보기|load more|>)$/i.test((e.innerText||e.getAttribute('aria-label')||'').trim())).map(e => e.outerHTML.slice(0,220)).slice(0,4)""")
             h=HTML(); h.feed(html); h.links=out; h.final=page.url
             return h
 
@@ -317,11 +340,10 @@ def source_listing(src,args):
             if trace is not None: trace["via"]=kind
             return items,complete,[],True
         except Exception as exc: errors.append(kind+" "+source_error(exc)+(": "+str(exc) if isinstance(exc,deep_adapters.SchemaError) else ""))
-    raw=[]; loaded=False; ended=False; empty=False
+    raw=[]; loaded=False; ended=False
     limit=max(getattr(args,"max_pages",1),src.get("max_pages",0))
-    def is_empty(h): return bool(src.get("empty") and re.search(src["empty"],norm(" ".join(h.body))))
     try:
-        h=get_page(src["url"]); raw.extend(h.links); loaded=True; empty=is_empty(h)
+        h=get_page(src["url"]); raw.extend(h.links); loaded=True
         if trace is not None: trace["final"]=h.final
     except Exception as exc: errors.append(source_error(exc))
     if loaded and src.get("page_param") and links(src,raw):
@@ -331,7 +353,7 @@ def source_listing(src,args):
     # Never claim complete based on a generic Next button.
     if args.browser and not (src.get("page_param") and links(src,raw)):
         try:
-            h=browser_page(src["url"],limit,trace); raw.extend(h.links); empty=empty or is_empty(h)
+            h=browser_page(src["url"],limit,trace); raw.extend(h.links)
             # The browser reading succeeded, so an earlier plain HTTP refusal is not a gap.
             if not loaded: errors=[e for e in errors if not e.startswith(("HTTP ","URLError","TimeoutError"))]
             loaded=True
@@ -339,9 +361,8 @@ def source_listing(src,args):
         except Exception as exc:
             errors.append("Browser "+(str(exc) if str(exc).startswith("browser HTTP") else type(exc).__name__))
     found=[(u,l,None) for u,l in links(src,raw) if not POSTING.fullmatch(l)]
-    if trace is not None and not found: trace["shapes"]=path_shapes(raw,src["url"])
-    none_open=empty and all(TALENT.search(l) for _,l,_ in found)
-    return found,ended or none_open,errors,loaded
+    if trace is not None and not found: trace["shapes"]=path_shapes(raw,trace.get("final") or src["url"])
+    return found,ended,errors,loaded
 
 def detail_fields(src,url,label,args):
     try: h=get_page(url)
@@ -465,6 +486,10 @@ def audit(sources,args):
         state="접근 실패" if not loaded else "전체 확인" if complete else "링크 확보" if items else "링크 미확보"
         r={"day":s["day"],"company":s["company"],"state":state,"links":len(items),"complete":complete,"errors":errors,
            "sample":[[u,norm(l)[:80]] for u,l,_ in items[:2]],**args.trace}
+        if items: r.pop("json",None); r.pop("scripted",None)
+        elif r.get("scripted"):
+            # Keep rows that carry an id; drop the menu.
+            r["scripted"]=[x for x in r["scripted"] if re.search(r"\d{3,}",x)][:6] or r["scripted"][:12]
         out.append(r); print("AUDIT "+json.dumps(r,ensure_ascii=False),flush=True)
         Path(args.report).write_text(json.dumps(out,ensure_ascii=False,indent=2),encoding="utf-8")
     totals={}
@@ -510,7 +535,10 @@ def main():
             result={"company":s["company"],"group":s["group"],"day":s["day"],"status":"실행 오류","found":"미확인","details":"미확인","saved":"미확인","duplicates":0,"reason":db_error(exc),"store_error":True}
         reports.append(result)
         Path(args.report).write_text(json.dumps(reports,ensure_ascii=False,indent=2),encoding="utf-8")
-        print(s["company"],result["status"],"found",result["found"],"saved",result["saved"],"detail",result["details"],flush=True)
+        print(s["company"],result["status"],"found",result["found"],"saved",result["saved"],"detail",result["details"],"|",result["reason"][:300],flush=True)
+        for c in result.get("candidates",[]): print("CAND "+json.dumps([c[1],c[3],c[8],c[10],c[12],c[14],c[18].rsplit(" | ",1)[-1]],ensure_ascii=False),flush=True)
+        if not sheet:
+            for c in result.get("review",[])[:12]: print("SKIP "+json.dumps([result["company"],norm(c["title"])[:70],c["reason"]],ensure_ascii=False),flush=True)
     if not selected:
         Path(args.report).write_text("[]",encoding="utf-8")
     return 3 if any(r.get("store_error") for r in reports) else 2 if any(r["status"]!="검색 성공" for r in reports) else 0

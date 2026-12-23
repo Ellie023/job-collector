@@ -2,6 +2,7 @@ import json
 import os
 import threading
 import unittest
+import urllib.error
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from types import SimpleNamespace
@@ -102,15 +103,19 @@ class ListingTests(unittest.TestCase):
             with patch.object(d, "get_page", lambda u: self.page([100 + n(u)])):
                 items, complete, *_ = d.source_listing(s, args()); self.assertEqual((len(items), complete), (15, False))
 
-    def test_explicit_empty_only(self):
-        s = src("카카오뱅크")
-        def page(b):
-            h = d.ListingHTML(s["url"]); h.feed(b); h.final = "x"; return h
-        talent = '<a href="/jobs/203574">인재풀 등록하기</a>'
-        with patch.object(d, "get_page", return_value=page("채용 중인 공고가 없습니다." + talent)):
-            r = d.collect_source(s, args()); self.assertEqual((r["status"], r["found"]), ("검색 성공", 0))
-        with patch.object(d, "get_page", return_value=page("")):
-            r = d.collect_source(s, args()); self.assertEqual((r["status"], r["found"]), ("부분 확인", "미확인"))
+    def test_wording_never_means_zero(self):
+        # KakaoBank shows "no openings" until its script loads the real list.
+        s = src("카카오뱅크"); h = d.ListingHTML(s["url"]); h.final = "x"
+        h.feed('채용 중인 공고가 없습니다.<a href="/jobs/203574">인재풀 등록하기</a>')
+        with patch.object(d, "get_page", return_value=h): r = d.collect_source(s, args())
+        self.assertEqual(r["status"], "부분 확인")
+
+    def test_only_429_is_retried(self):
+        def fail(code, headers=None): return urllib.error.HTTPError("https://x", code, "x", headers or {}, None)
+        for err, calls in ((fail(429), 3), (fail(403), 1), (fail(429, {"Retry-After": "600"}), 1)):
+            with patch.object(d.time, "sleep"), patch.object(d.urllib.request, "urlopen", side_effect=err) as op:
+                with self.assertRaises(urllib.error.HTTPError): d.read_http("https://x")
+            self.assertEqual(op.call_count, calls)
 
     def test_korean_experience_order(self):
         m = src("크래프톤"); row = lambda t, x: d.row_for(m, "https://job-boards.greenhouse.io/krafton/jobs/1", t, x, location="Seoul")[0]
@@ -131,7 +136,7 @@ class ListingTests(unittest.TestCase):
 class BrowserTests(unittest.TestCase):
     def test_script_rendered_numbered_pager(self):
         html = """<meta charset=utf-8><div id=l></div><a href="#" onclick="go(1)">1</a><a href="#" onclick="go(2)">2</a><a href="#" onclick="go(3)">3</a>
-<script>function go(n){fetch('/api').then(r=>r.json()).then(()=>{l.innerHTML=`<a href="/recruitview.do?idx=${n}">전산 ${n}</a>`})};setTimeout(()=>go(1),1200)</script>"""
+<script>function go(n){fetch('/api').then(r=>r.json()).then(()=>{l.innerHTML=`<li><h3>전산 ${n}</h3><a href="/recruitview.do?idx=${n}"></a></li>`})};setTimeout(()=>go(1),1200)</script>"""
         class H(BaseHTTPRequestHandler):
             def do_GET(self):
                 js = self.path == "/api"; self.send_response(200); self.send_header("Content-Type", "application/json" if js else "text/html"); self.end_headers()
@@ -142,6 +147,7 @@ class BrowserTests(unittest.TestCase):
             trace = {}; h = d.browser_page(f"http://127.0.0.1:{srv.server_port}/", 3, trace)
         finally: srv.shutdown()
         self.assertEqual(sorted({u[-1] for u, _ in h.links if "idx=" in u}), ["1", "2", "3"])
+        self.assertIn("전산 2", [t for _, t in h.links])  # empty overlay link takes the card heading
         self.assertTrue(any(k.endswith("/api") for k in trace["json"]))
 
 
