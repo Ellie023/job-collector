@@ -1,11 +1,13 @@
 """Public training/work-experience evidence collector. No private Page credentials."""
 from __future__ import annotations
-import argparse, datetime as dt, hashlib, json, os, re, time, urllib.request, urllib.parse, urllib.error
+import argparse, datetime as dt, hashlib, json, os, re, socket, time, urllib.request, urllib.parse, urllib.error
 from pathlib import Path
 from html.parser import HTMLParser
 from concurrent.futures import ThreadPoolExecutor
 from zoneinfo import ZoneInfo
 from training.periods import signals
+from training.cj_careers import collect_cj
+from training.work24_programs import it_programs
 
 SOURCES = Path(__file__).with_name("sources.json")
 KST = ZoneInfo("Asia/Seoul")
@@ -85,6 +87,16 @@ def fetch(url, timeout=15):
         if len(raw)>2_000_000: raise ValueError("response exceeded size limit")
         return raw.decode(r.headers.get_content_charset() or "utf-8",errors="replace")
 
+def unreachable(url, timeout=10, attempts=2):
+    """True when the server drops the TCP connection itself (e.g. a firewall).
+    Retrying or rendering cannot help then, and the block is not worked around."""
+    u=urllib.parse.urlsplit(url)
+    for _ in range(attempts):
+        try:
+            socket.create_connection((u.hostname,u.port or (443 if u.scheme=="https" else 80)),timeout).close(); return False
+        except OSError: pass
+    return True
+
 def retry_fetch(url, getter=fetch, attempts=3, sleep=time.sleep):
     """Retry transient server/network failures only; never retry forbidden/login."""
     for i in range(attempts):
@@ -103,9 +115,10 @@ def visit(url, getter=fetch, browser=None):
         try:
             html=call(url)
             evidence,links,gated=scan(html,url)
+            listed=program_signals(html,dt.datetime.now(KST)) if "selectWkexPrgmList" in url else None
             return {"url":url,"checked_at":now(),
                     "status":"evidence" if evidence else "restricted" if gated else "partial",
-                    "evidence":evidence,"signals":signals(evidence,dt.datetime.now(KST)),"fingerprint":digest(json.dumps(evidence,ensure_ascii=False)),
+                    "evidence":evidence,"signals":listed if listed is not None else signals(evidence,dt.datetime.now(KST)),"fingerprint":digest(json.dumps(evidence,ensure_ascii=False)),
                     "links":links,"method":method,"attempt_errors":errors}
         except Exception as exc:
             errors.append({"method":method,"error":type(exc).__name__,"http_status":getattr(exc,"code",None)})
@@ -128,14 +141,32 @@ def visit(url, getter=fetch, browser=None):
             "http_status":next((e["http_status"] for e in errors if e["http_status"] is not None),None),
             "attempt_errors":errors,"evidence":[],"signals":[],"links":[]}
 
+def program_signals(html, now):
+    """One signal per IT programme on the youth portal listing."""
+    p=Page(); p.feed(html)
+    out=[]
+    for x in it_programs(" ".join(p.visible),now.date()):
+        text=f'{x["title"]} / {x["type"]} / {x["region"]} / {x["seats"]}명'
+        value="upcoming" if x["start"]>now.date().isoformat() else "closes_today" if x["end"]==now.date().isoformat() else "open"
+        out.append({"state":value,"reason":None,"start":x["start"],"end":x["end"],"end_time":None,"text":text,"context":[text]})
+    return out
+
 def collect(source, getter=fetch, browser=None, follow=4):
+    if source.get("adapter")=="cj_careers": return collect_cj(source,dt.datetime.now(KST))
+    dead={}
     pages=[]; visited=set(); roles=source.get("url_roles",{}); follow=source.get("follow",follow)
     today=dt.datetime.now(KST).date()
     queue=[(expand(u,today),roles.get(u,"primary"),True) for u in source["urls"]]; extra=0
     while queue:
         url,role,seed=queue.pop(0)
         if url in visited: continue
-        visited.add(url); result=visit(url,getter,browser); result["role"]=role; result["seed"]=seed; pages.append(result)
+        visited.add(url); host=site(url)
+        if getter is fetch and host in source.get("check_connection",[]) and host not in dead: dead[host]=unreachable(url)
+        if dead.get(host):
+            result={"url":url,"checked_at":now(),"status":"blocked","error":"connection dropped by server","http_status":None,
+                    "attempt_errors":[],"evidence":[],"signals":[],"links":[]}
+        else: result=visit(url,getter,browser)
+        result["role"]=role; result["seed"]=seed; pages.append(result)
         # Policy/identity and secondary announcements do not crawl unrelated content.
         if role not in {"primary","operator_fallback"}: continue
         for link in result["links"]:
@@ -185,6 +216,11 @@ def summary(results):
     for r in results:
         gaps="<br>".join(f'{cell(u)} ({cell(describe_gap(r,u))})' for u in r["primary_gaps"]) or "-"
         lines.append(f'| {r["source"]} | {r["primary_status"]} | {len(r["live_signals"])} | {r["closed_signals"]} | {gaps} |')
+    for r in results:
+        if r.get("listing"):
+            n=r["listing"]; lines+=["",f'{r["source"]}: 전체 {n["total"]}건 중 {n["read"]}건 확인, 신입·인턴 가능 {n["entry_level"]}건, 그중 기술 직무 {n["matched"]}건',"","<details><summary>기술 직무로 보지 않은 신입·인턴 공고</summary>","",*[f"- {cell(t)}" for t in n["other_entry"]],"","</details>"]
+    if any(p["status"]=="blocked" for r in results for p in r["pages"]):
+        lines+=["","`blocked`: 해당 서버가 이 실행 환경의 연결을 받지 않음. 국내 PC에서 `--source` 로 실행해야 함."]
     lines+=["","### 검토할 모집 신호 (자격·마감은 원문 확인 필요)",""]
     live=[(r["source"],s) for r in results for s in r["live_signals"]]
     lines+=[f'- **{src}** `{s["state"]}` {s["start"] or "?"} ~ {s["end"] or "?"}: {cell((s["context"] or [s["text"]])[0][:160])}{" ("+s["reason"]+")" if s["reason"] else ""} — {s["url"]}' for src,s in live] or ["없음 (미확인 URL이 있으면 모집이 없다는 뜻이 아님)"]
@@ -197,7 +233,7 @@ def exit_code(results, strict=False):
 
 def main():
     ap=argparse.ArgumentParser()
-    ap.add_argument("--group",choices=["bootcamp","semiconductor","experience","all"],default="all")
+    ap.add_argument("--group",choices=["bootcamp","semiconductor","experience","career","all"],default="all")
     ap.add_argument("--source",default="")
     ap.add_argument("--report",required=True)
     ap.add_argument("--browser",action="store_true")
