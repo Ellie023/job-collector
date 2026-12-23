@@ -86,3 +86,7 @@ python deep_collector.py --source 몰로코 --write
 - 공공기관은 [공공기관 채용정보 조회서비스](https://www.data.go.kr/data/15125273/openapi.do)가 대안이다. 인증키가 필요하며 아직 연동하지 않았다.
 
 점검: `python deep_collector.py --audit --day mon --browser` (상세·DB 없음). 링크를 못 찾은 출처는 링크 형태와 JSON 요청을 로그에 남긴다.
+
+### 저장 시험 (2026-12-23)
+
+[실행 51299082099](https://github.com/Ellie023/job-collector/actions/runs/51299082099): 스마일게이트 후보 6건을 실제 공고 DB에 저장하고 재실행했다. 재실행 신규 저장 0건, 중복 6건. `db_smoke.py`는 공고 DB에만 쓰며 이력·커버리지는 갱신하지 않는다. 다른 새 출처의 실제 저장은 아직 시험하지 않았다.
