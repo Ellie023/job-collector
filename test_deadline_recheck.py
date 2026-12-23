@@ -273,7 +273,7 @@ class RepairTests(unittest.TestCase):
             job={"title":"Backend Engineer, New Grad","description":"Java","employmentType":"FULL_TIME","hiringOrganization":{"name":company},
                  "jobLocation":{"address":{"addressCountry":"KR","addressRegion":region}},"validThrough":"2026-12-24","_size":size,**extra}
             sheet=Mock(); sheet.read.side_effect=lambda tab,rng:[HEAD] if tab==DB else []; sheet.save.return_value=True
-            def search(src,*a,**k): return ([(link,job)] if src["company"]=="원티드" else []),{"source":src["company"],"status":"검색 성공","reason":"","dated":0}
+            def search(src,*a,**k): return ([(link,job)] if src["company"]=="잡코리아" else []),{"source":src["company"],"status":"검색 성공","reason":"","dated":0}
             with patch("deadline_recheck.source_search",search): stats=run(sheet,NOW,write=True,listings=Listings(lambda url,hosts:{}))
             self.assertEqual(stats["write_errors"],0)
             return sheet.save.call_count,sheet.note_review.call_count
@@ -300,7 +300,7 @@ class RepairTests(unittest.TestCase):
                 job={"title":"백엔드 엔지니어","description":desc,"employmentType":"FULL_TIME","hiringOrganization":{"name":"테스트기업"},
                      "jobLocation":{"address":{"addressCountry":"KR","addressRegion":"서울"}},"validThrough":"2026-12-24"}
                 sheet=Mock(); sheet.read.side_effect=lambda tab,rng:[HEAD] if tab==DB else []; sheet.save.return_value=True
-                def search(src,*a,**k): return ([(link,job)] if src["company"]=="원티드" else []),{"source":src["company"],"status":"검색 성공","reason":"","dated":0}
+                def search(src,*a,**k): return ([(link,job)] if src["company"]=="잡코리아" else []),{"source":src["company"],"status":"검색 성공","reason":"","dated":0}
                 with patch("deadline_recheck.source_search",search): stats=run(sheet,NOW,write=True,listings=Listings(lambda url,hosts:{}))
                 self.assertEqual((sheet.save.call_count,sheet.note_review.call_count,stats["review_only"]),(saved,held,review_only))
                 self.assertEqual(stats["write_errors"],0)
