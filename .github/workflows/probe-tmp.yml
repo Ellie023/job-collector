@@ -1,0 +1,19 @@
+name: probe-tmp
+on: {push: {branches: [probe/cj-fields]}}
+permissions: {contents: read}
+jobs:
+  p:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          python - <<'PY'
+          import collections
+          from training import cj_careers as c
+          rows,t=c.listing()
+          F=["gubun","zz_jo_num","zz_str_dt_str","zz_end_dt_str","zz_end_hh","zz_till_hire","zz_end_dt_gbn","dday","zz_close_yn"]
+          print("CODES",collections.Counter(tuple(sorted(c.targets(r))) for r in rows))
+          for r in rows:
+              e,k=c.entry_level(r),c.technical(r)
+              if e or r["compnm"]==c.IT_COMPANY: print("ROW",int(e),int(k),c.title(r),"|",r["compnm"],"|",r["job_cd_nm"],"|",sorted(c.targets(r)),[r.get(x) for x in F])
+          PY
