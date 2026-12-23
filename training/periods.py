@@ -23,6 +23,10 @@ UNTIL = re.compile(rf"{_TIME}\s*(?:까지|마감)")
 CLOSED = re.compile(r"(?:접수|모집|신청|지원)\s*(?:이\s*|가\s*)?(?:마감|종료|완료)(?!\s*(?:일|시|후|전|까지|임박|예정|기한|될|:|\d|[~∼～]))")
 
 
+# Status badges and post-acceptance enrolment look like labels but are not.
+NOT_LABEL = re.compile(r"(?:모집|접수|신청|지원)\s*중|(?:모집|접수|신청|지원)\s*(?:마감|종료|완료)\s*[*\])】]|HRD-?Net\s*수강\s*신청", re.I)
+
+
 def _date(y, m, d):
     try:
         return dt.date(y, m, d)
@@ -51,6 +55,7 @@ def _short(m, today, start=None):
 
 def _label(before):
     """The label nearest to the date wins: '교육생 모집 기간' is recruitment."""
+    before = NOT_LABEL.sub(lambda m: " " * len(m[0]), before)
     best = (-1, "unknown")
     for kind, pattern in (("recruitment", RECRUIT_LABEL), ("other", OTHER_LABEL)):
         for m in pattern.finditer(before):
@@ -106,13 +111,12 @@ def state(period, now):
 
 
 def _cards(evidence, key, today):
-    """Smallest excerpts describing just this period: normally one course card each."""
+    """Largest excerpts holding only this period: normally one whole course card each,
+    so that the title and a status badge after the dates are included."""
     found = []
-    for text in sorted(evidence, key=len):
-        if len(text) > 400:
-            break
+    for text in sorted((t for t in evidence if len(t) <= 400), key=len, reverse=True):
         periods = [p for p in parse_periods(text, today) if p["kind"] == "recruitment"]
-        if {(p["start"], p["end"]) for p in periods} == {key} and not any(c in text for c, _ in found):
+        if {(p["start"], p["end"]) for p in periods} == {key} and not any(text in c for c, _ in found):
             badge = any(m.start() > periods[-1]["at"] for m in CLOSED.finditer(text))
             found.append((text, badge or (bool(CLOSED.search(text)) and None)))
     return found
@@ -129,9 +133,7 @@ def signals(evidence, now, limit=40):
                 continue
             seen.add(key)
             value, reason = state(p, now), None
-            # The bare "모집기간 A ~ B" line has no title or badge; look at its cards.
-            bare = [t for t, _ in _cards(evidence, key, today)]
-            cards = _cards([t for t in evidence if t not in bare], key, today) or _cards(evidence, key, today)
+            cards = _cards(evidence, key, today)
             badges = [b for _, b in cards]
             if value in {"open", "closes_today", "upcoming"}:
                 if badges and all(b is True for b in badges):

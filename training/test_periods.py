@@ -69,7 +69,8 @@ class PeriodTests(unittest.TestCase):
     def test_ksia_card_closed_before_deadline(self):
         line = "모집기간 2026.12.21 ~ 2026.12.24"
         card = "MOSCAP 제조 실습 모집기간 2026.12.21 ~ 2026.12.24 교육기간 2027.01.11 ~ 2027.01.22 신청현황 모집마감"
-        found = signals([line, card], NOW)
+        middle = "모집기간 2026.12.21 ~ 2026.12.24 교육기간 2027.01.11 ~ 2027.01.22"
+        found = signals([line, middle, card], NOW)
         self.assertEqual([s["state"] for s in found], ["closed"])
         self.assertEqual(found[0]["context"], [card])
 
@@ -83,6 +84,13 @@ class PeriodTests(unittest.TestCase):
     def test_weekday_only_year_needs_review_when_live(self):
         # 3/25 is a Thursday in both 2021 and 2027, so an old page can look upcoming.
         self.assertEqual(states("신청서 접수 상반기: 3월 25일(목) ~ 4월 22일(목)"), ["needs_review"])
+
+    def test_hrdnet_enrolment_after_acceptance_is_not_recruitment(self):
+        self.assertEqual(states("최종 합격자 발표 26.12.16(수) HRD-Net 수강 신청 일정 26.12.16(수) ~ 26.12.24(목)"), [])
+
+    def test_status_badge_before_course_schedule_is_not_a_label(self):
+        self.assertEqual(states("데이터분석 경진대회 *모집중* - 일정: 2027. 1. 18 ~ 1. 22"), [])
+        self.assertEqual([s["start"] for s in signals(["반도체교육 *신청마감* - 일정: 2027. 1. 18 ~ 1. 29"], NOW)], [None])
 
     def test_headcount_or_distant_label_is_not_recruitment(self):
         self.assertEqual(states("학교당 모집 인원: 4명 2027.01.18 ~ 2027.01.22"), [])
