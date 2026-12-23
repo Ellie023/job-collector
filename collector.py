@@ -231,6 +231,25 @@ def db_error(exc):
     status=getattr(getattr(exc,"resp",None),"status",None)
     return type(exc).__name__ + (f" HTTP {status}" if isinstance(status,int) else "")
 
+def format_deadline(sheet,tab,number,row):
+    """Show the deadline serial in column I as a date. Best effort: the value is already saved."""
+    end=row[8] if len(row)>8 else None
+    if isinstance(end,bool) or not isinstance(end,(int,float)): return False
+    # A whole-day serial is a date without a time, unless the source stated midnight.
+    dated=float(end).is_integer() and "마감 시각 표기 확인" not in str(row[17] if len(row)>17 else "")
+    fmt={"type":"DATE","pattern":"yyyy-mm-dd"} if dated else {"type":"DATE_TIME","pattern":"yyyy-mm-dd hh:mm"}
+    try:
+        tabs=sheet.api.get(spreadsheetId=sheet.id,fields="sheets(properties(sheetId,title))").execute(num_retries=2)["sheets"]
+        sid=next(t["properties"]["sheetId"] for t in tabs if t["properties"]["title"]==tab)
+        sheet.api.batchUpdate(spreadsheetId=sheet.id,body={"requests":[{"repeatCell":{
+            "range":{"sheetId":sid,"startRowIndex":number-1,"endRowIndex":number,"startColumnIndex":8,"endColumnIndex":9},
+            "cell":{"userEnteredFormat":{"numberFormat":fmt}},"fields":"userEnteredFormat.numberFormat"}}]}).execute(num_retries=2)
+    except Exception as exc:
+        # Raising here would report a saved row as a failed write.
+        print("deadline format skipped: "+db_error(exc),file=sys.stderr)
+        return False
+    return True
+
 class Sheet:
     def __init__(self):
         from google.oauth2.service_account import Credentials
@@ -248,6 +267,7 @@ class Sheet:
         target=res["updates"]["updatedRange"]
         back=self.api.values().get(spreadsheetId=self.id,range=target,valueRenderOption="UNFORMATTED_VALUE").execute(num_retries=3).get("values",[])
         if not back or back[0]!=row: raise RuntimeError("append readback mismatch: "+target)
+        if len(row)==len(HEAD): format_deadline(self,tab,int(re.search(r"![A-Z]+(\d+)",target).group(1)),row)
         return target
     def record(self,company,status,found,details,reason,saved):
         cov=self.read(COVER,"A1:H27")

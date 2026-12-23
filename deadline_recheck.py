@@ -14,7 +14,7 @@ import urllib.request as req
 import time
 from collections import Counter
 from pathlib import Path
-from collector import (Parser, DB, COVER, HISTORY, HEAD, KST, HTML, ROOT, Sheet, TECH,
+from collector import (Parser, DB, COVER, HISTORY, HEAD, KST, HTML, ROOT, Sheet, TECH, format_deadline,
                        FRONT, norm, structured, db_error)
 import eligibility
 import job_identity
@@ -410,6 +410,7 @@ def verified_patch(sheet, number, snapshot, patch, tab=DB):
         raise RuntimeError("patch readback mismatch")
     if any(formulas[i]!=after[i] for i in range(19) if chr(i+65) not in patch):
         raise RuntimeError("protected cell changed during write")
+    if "I" in patch: format_deadline(sheet,tab,number,back)
     return True
 
 def morning_done(history, day):
