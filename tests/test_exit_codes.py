@@ -1,12 +1,17 @@
+import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
+from urllib.error import HTTPError
 import collector as c
 import deadline_recheck
 import deep_collector
 import platform_collector
+import platform_report
+from test_platform_collector import URL, posting
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -46,6 +51,30 @@ class Core(unittest.TestCase):
         self.assertEqual(self.run_main(self.sheet(record=self.broken), "--write"), 3)
         doubtful = "<h1>백엔드 개발자 신입</h1><p>지원자격: 2026년 8월 졸업예정자</p>"
         self.assertEqual(self.run_main(self.sheet(hold=self.broken), "--write", detail=doubtful), 3)
+
+class Platform(unittest.TestCase):
+    def run_main(self, *argv, **patches):
+        with tempfile.TemporaryDirectory() as t, patch("sys.argv", ["x", "--report", t+"/r.json", *argv]), patch("builtins.print"), \
+             patch("platform_collector.time.sleep"), patch.multiple(platform_collector, **patches):
+            return platform_collector.main()
+    def test_failed_review_note_is_a_db_error(self):
+        page = posting(description="신입 백엔드 서버 개발<br>2026년 8월 졸업자"); page.final_url = URL
+        for error, code in ((RuntimeError("down"), 3), (None, 2)):
+            sheet = Mock(); sheet.hold.side_effect = error; sheet.verify_candidates.return_value = []
+            self.assertEqual(self.run_main("--source", "원티드", "--write", "--detail-url", URL, load_key=lambda **k: None,
+                                           PlatformSheet=lambda: sheet, fetch_page=lambda u: (page, "")), code)
+    def test_every_source_blocked(self):
+        def deny(url, *a): raise HTTPError(url, 403, "", {}, None)
+        self.assertEqual(self.run_main(fetch_page=deny), 3)
+        self.assertEqual(self.run_main("--source", "원티드", fetch_page=deny), 2)
+    def test_workflow_verify(self):
+        for statuses, code in ((["접근 실패", "목록 미확인"], 3), (["접근 실패", "부분 확인"], 0), ([], 3)):
+            with tempfile.TemporaryDirectory() as t, patch("builtins.print"), patch.dict("os.environ"):
+                os.environ.pop("GITHUB_STEP_SUMMARY", None)
+                for i, status in enumerate(statuses):
+                    Path(t, "report").write_text(json.dumps([{"status": status}]), encoding="utf-8")
+                    platform_report.summarize(t+"/report", "원티드", f"{t}/{i}.json")
+                self.assertEqual(platform_report.verify(t), code, statuses)
 
 class Usage(unittest.TestCase):
     def test_bad_arguments_are_not_partial(self):

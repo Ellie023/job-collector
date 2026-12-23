@@ -10,7 +10,7 @@ import eligibility
 import job_identity
 from platform_sources import sources, TECH_WORDS
 from platform_api import discover_api
-from platform_report import ReportError, load_key, write_recovery, read_recovery
+from platform_report import UNREACHED, ReportError, load_key, write_recovery, read_recovery
 TASK="플랫폼 및 공공 IT 채용 수집"
 def db_error(exc):
     # Never expose request URLs, response bodies, or credentials.
@@ -483,7 +483,14 @@ def run_source(src,args,sheet,result,checkpoint,recovery,seen=None):
             row,why=classify_detail(actual,url,label,page)
             if row and why:
                 # Saved rows must be eligible; a doubtful one waits in the private history tab.
-                if sheet:sheet.hold(row,why)
+                if sheet:
+                    try:sheet.hold(row,why)
+                    except Exception as e:
+                        # Not "seen": the next run must try to record it again.
+                        result["store_error"]=True
+                        result["errors"].append("DB 쓰기/재조회 오류 "+db_error(e))
+                        result["review"].append({"url":url,"reason":"검토 대기 저장 오류"})
+                        checkpoint();return None,False
                 row=None
             if not row:
                 result["review"].append({"url":url,"reason":why});result["seen"][url]=stamp()
@@ -551,7 +558,7 @@ def run_source(src,args,sheet,result,checkpoint,recovery,seen=None):
     if blocked and not result["details"]:result["status"]="접근 실패"
     if not links_total and errs:
         result["status"]="접근 실패" if any("HTTP" in e or "URLError" in e for e in errs) and success==0 else "목록 미확인"
-    if result["pending"] and sheet:result["status"]="저장 미완료"
+    if (result["pending"] or result.get("store_error")) and sheet:result["status"]="저장 미완료"
     reason=f"목록 {success}/{attempts}; 상세 링크 {links_total} (기존 {result['known_skipped']} 제외); 상한 {args.max_details}; 전체 필터/마감순 미검증; 신규 후보 {result['found']}; 복구 {result['recovered']}; "+" | ".join(result["errors"][:5])
     result["reason"]=reason
     if sheet:
@@ -626,6 +633,9 @@ def main():
                 result["pending"] += [r for r in result.get("verified",[]) if r not in result["pending"]]
     checkpoint()
     # 3: run/DB failure that needs attention. 2: bounded search, deliberately partial (never a false green).
+    # One unreachable source is a warning; in Actions each source is its own process, so
+    # the workflow's last job checks whether every source was unreachable.
+    if len(results)>1 and all(r.get("status") in UNREACHED for r in results):return 3
     return 3 if any(r.get("status") in HARD_FAILURES for r in results) else 2
 if __name__=="__main__":
     try:sys.exit(main())
