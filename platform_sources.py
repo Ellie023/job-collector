@@ -27,11 +27,11 @@ def sources():
       make("자소설닷컴","jasoseol",[query(JAS,dutyGroupIds=IT_GROUPS),query(JAS,division=1,dutyGroupIds=IT_GROUPS)],r"/(?:recruit|career)/\d+",JAS_HOST),
       make("원티드","wanted",["https://www.wanted.co.kr/wdlist/518?country=kr&years=-1"]+[query(WANTED,query=w+" 신입",tab="position") for w in TECH_WORDS],r"/wd/\d+",WANTED_HOST),
       make("잡알리오","alio",[query(ALIO,pageNo=p) for p in range(1,6)],r"(?:recruitview.do|recruitView.do)\?[^#]*idx=\d+",["job.alio.go.kr"],official=True),
-      make("고용24(장애인 IT)","work24",[query(WORK,disableEmpHopeGbn=d,srcKeyword=w,keyword=w) for w in TECH_WORDS for d in ("D","Y")],r"empDetailAuthView.do\?[^#]*wantedAuthNo=",["www.work24.go.kr","m.work24.go.kr"],disability=True,official=True),
+      make("고용24(장애인 IT)","work24",[query(WORK,disableEmpHopeGbn=d,srcKeyword=w,keyword=w) for d in ("D","Y") for w in TECH_WORDS],r"empDetailAuthView.do\?[^#]*wantedAuthNo=",["www.work24.go.kr","m.work24.go.kr"],disability=True,official=True),
       make("인크루트 장애인채용","incruit",[query(INC,occ3=16151,rgn2=11,person="05"),query(INC,person="05")],r"(?:jobpost.asp\?[^#]*job=\d+|/jobs/\d+)",["job.incruit.com","lab.incruit.com","jlab.incruit.com"],disability=True),
       make("잡코리아(장애인 IT)","jobkorea",[query(JK,stext="장애인 "+w) for w in TECH_WORDS],r"/Recruit/GI_Read/\d+",JK_HOST,disability=True),
       make("사람인(장애인 IT)","saramin",[query(SARAMIN,searchword="장애인 "+w) for w in TECH_WORDS],r"rec_idx=\d+",SARAMIN_HOST,disability=True),
-      make("한국장애인고용공단","kead",[query(KEAD,bbsCode="jobinfo",bbsNm="채용정보",bbsCnId="",registDeptCode="",adt2Code="",adt3Code="",adt1Code="",searchKeyword=w,pageIndex=p,recordCountPerPage=10) for w in TECH_WORDS for p in (1,2)],r"bbsView.do\?[^#]*bbsCnId=\d+",["www.kead.or.kr"],disability=True,official=True),
+      make("한국장애인고용공단","kead",[query(KEAD,bbsCode="jobinfo",bbsNm="채용정보",bbsCnId="",registDeptCode="",adt2Code="",adt3Code="",adt1Code="",searchKeyword=w,pageIndex=p,recordCountPerPage=10) for p in (1,2) for w in TECH_WORDS],r"bbsView.do\?[^#]*bbsCnId=\d+",["www.kead.or.kr"],disability=True,official=True),
     ]
     core=json.loads((Path(__file__).parent/"sources.json").read_text())
     for item in core:

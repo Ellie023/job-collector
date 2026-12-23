@@ -17,10 +17,25 @@ def db_error(exc):
 JUNIOR_EVIDENCE=re.compile(r"신입|인턴|경력\s*(?:무관|제한\s*없음)|경력\s*관계없음|초급|졸업\s*예정|\b(?:intern|internship|entry.level|graduate|new.grad)\b",re.I)
 TECH_EXTRA=re.compile(r"전산|정보화|정보통신|기술지원|IT\s*(?:운영|지원|헬프데스크|개발)|\bIT\b|SW개발|가상화|스토리지|ERP|M365",re.I)
 STRONG=re.compile(r"백엔드|backend|클라우드|cloud|인프라|서버|server|분산|스토리지|DevOps|SRE|가상화|Docker|Kubernetes|FastAPI|플랫폼 엔지니어",re.I)
-DISABILITY=re.compile(r"장애인.{0,18}(?:전용|만\s*채용|제한경쟁|특별\s*채용|신입\s*채용|채용|우대|가산점)|(?:장애인등록증|등록\s*장애인|장애인\s*증명서).{0,30}(?:우대|가산점|소지|필수)|중[·ㆍ.]?경증\s*장애인",re.I)
+# "장애인 채용 플랫폼 개발" describes a product, not a disability recruitment track.
+DISABILITY=re.compile(r"장애인.{0,18}(?:전용|만\s*채용|제한경쟁|특별\s*채용|신입\s*채용|우대|가산점)|장애인\s*(?:인턴|경력|공개|직원)?\s*채용(?!\s*(?:플랫폼|솔루션|서비스|시스템|사이트|포털))|(?:장애인등록증|등록\s*장애인|장애인\s*증명서).{0,30}(?:우대|가산점|소지|필수)|중[·ㆍ.]?경증\s*장애인",re.I)
 EXCLUSIVE=re.compile(r"장애인.{0,10}(?:전용|만\s*채용|제한경쟁|특별\s*채용|신입\s*채용)|중[·ㆍ.]?경증\s*장애인",re.I)
 NO_TECH=re.compile(r"사무보조|단순\s*(?:업무|입력)|바리스타|미화|영업|물류|디자인|마케팅|생산직")
 REQUIRED_EXP=re.compile(r"(?:경력|실무\s*경험)\s*[:：]?\s*\d+\s*년\s*이상|\d+\s*년\s*이상의?\s*(?:관련|실무|개발)\s*경력|경력직\s*채용",re.I)
+REQUIRED_RANGE=re.compile(r"경력\s*[:：(]?\s*[1-9]\d*\s*년?\s*(?:[~∼～–-]\s*\d+\s*년|↑)",re.I)
+NO_JUNIOR=re.compile(r"신입\s*(?:은|는)?\s*(?:지원\s*)?(?:불가|제외)")
+JUNIOR_ALLOWED=re.compile(r"신입.{0,8}(?:경력|~)|경력.{0,12}(?:우대|무관)|경력.{0,14}또는\s*신입")
+def experience_conflict(text):
+    if NO_JUNIOR.search(text):return True
+    return bool((REQUIRED_EXP.search(text) or REQUIRED_RANGE.search(text)) and not JUNIOR_ALLOWED.search(text))
+def labeled_experience(value):
+    """Restore the label lost in field extraction: '3년 이상' -> '경력 3년 이상'."""
+    value=norm(str(value or ""))
+    return "경력 "+value if re.match(r"\d",value) else value
+def months_experience(value):
+    try:months=int(value)
+    except (TypeError,ValueError):return ""
+    return "경력 무관" if months<=0 else f"경력 {max(1,-(-months//12))}년 이상"
 DEGREE=re.compile(r"(?:석사|박사)\s*(?:학위)?\s*(?:이상|필수|소지자)|(?:master.s|doctoral|PhD)\s+(?:degree\s+)?required",re.I)
 CLOSED=re.compile(r"마감된 공고|마감되었습니다|접수가 종료|채용이 종료|no longer accepting|position is closed",re.I)
 BLOCKED=re.compile(r"Sorry, you have been blocked|Access Denied|Attention Required!|captcha challenge",re.I)
@@ -126,6 +141,7 @@ def classify_detail(src,url,label,page):
         summary=pick_text(body,r"주요 채용 정보\s+",r"구직자 개인정보 보호|접수기간 및 문의처|기업정보",1400)
         desc=page.meta.get("description","")
         experience=pick_text(summary,r"경력\s+",r"학력|마감일|급여|지역",100)
+        experience=labeled_experience(experience)
         education=pick_text(summary,r"학력\s+",r"마감일|급여|지역",100)
         qual=norm(" ".join([experience,education]))
         if not experience:
@@ -193,7 +209,8 @@ def classify_detail(src,url,label,page):
         date=date or job.get("validThrough") or ""
         posted=posted or str(job.get("datePosted") or "")[:10]
         exp=job.get("experienceRequirements") or ""
-        if isinstance(exp,dict):exp="경력 무관" if exp.get("monthsOfExperience")==0 else str(exp.get("monthsOfExperience",""))
+        if isinstance(exp,dict):exp=months_experience(exp.get("monthsOfExperience"))
+        elif isinstance(exp,str):exp=labeled_experience(exp)
         qual=norm((qual+" "+str(exp)).strip())
     # Strong evidence from actual detail, not mixed list text or general navigation.
     if key=="wanted":
@@ -213,7 +230,7 @@ def classify_detail(src,url,label,page):
     if FRONT.search(title) and not re.search(r"백엔드|backend|풀스택|full.?stack",title,re.I):return None,"프론트 전용"
     if NO_TECH.search(title) and not (STRONG.search(title+" "+jd) or TECH_EXTRA.search(title)):return None,"비기술 업무"
     if DEGREE.search(title) or DEGREE.search(qual):return None,"석박사 필수 또는 자격 재검토"
-    if REQUIRED_EXP.search(title+" "+qual) and not re.search(r"신입.{0,8}(?:경력|~)|경력.{0,12}(?:우대|무관)|경력무관",title+" "+qual):return None,"경력 필수 또는 상충"
+    if experience_conflict(title+" "+qual):return None,"경력 필수 또는 상충"
     if not JUNIOR_EVIDENCE.search(evidence) and not ("관계없음" in qual or "경력 관계없음" in body[:3200]):
         return None,"신입 허용 근거 부족"
     disabled="미확인"
@@ -251,23 +268,30 @@ def identities(r):
     return out
 def company_key(s):return re.sub(r"\s|주식회사|\(주\)|㈜","",s or "").casefold()
 def title_key(s):return re.sub(r"\W","",s or "").casefold()
-def duplicate(old,new):
+def match_kind(old,new):
+    """'duplicate' = certain; 'similar' = human review, never silently dropped or appended."""
     def v(r,i):return str(r[i] or "") if i<len(r) else ""
-    if v(old,0)==v(new,0):return True
-    if identities(old)&identities(new):
-        # Same source detail: separate roles only if both carry explicit role suffix.
-        return True
-    if company_key(v(old,1))==company_key(v(new,1)):
-        if title_key(v(old,3))==title_key(v(new,3)):return True
-        # Cross-platform uncertain duplicate: do not silently overwrite or append.
-        a,b=title_key(v(old,3)),title_key(v(new,3))
-        if min(len(a),len(b))>=6 and (a in b or b in a):return True
-    return False
+    if v(old,0)==v(new,0):return "duplicate"
+    mine,theirs=identities(new),identities(old)
+    if mine&theirs:return "duplicate"
+    if company_key(v(old,1))!=company_key(v(new,1)):return ""
+    a,b=title_key(v(old,3)),title_key(v(new,3))
+    if a==b:
+        end=old[8] if len(old)>8 else None
+        expired=isinstance(end,(int,float)) and end<deadline_serial(now().date().isoformat())[0]
+        # Same title but another posting number on one platform, or an ended posting: repost or other team.
+        renumbered={k for k,_ in mine}&{k for k,_ in theirs}
+        return "similar" if expired or renumbered else "duplicate"
+    if min(len(a),len(b))>=6 and (a in b or b in a):return "similar"
+    return ""
+def duplicate(old,new):return match_kind(old,new)=="duplicate"
 class PlatformSheet(Sheet):
     def save(self,row):
         existing=self.read(DB,"A:S")
         if existing[0]!=HEAD:raise RuntimeError("DB header mismatch")
-        if any(duplicate(r,row) for r in existing[1:]):return "duplicate"
+        kinds={match_kind(r,row) for r in existing[1:]}
+        if "duplicate" in kinds:return "duplicate"
+        if "similar" in kinds:return "similar"
         try:self.append_verified(DB,"A:S",row)
         except Exception:
             # A lost response can leave a committed row. Never blindly retry append.
@@ -275,6 +299,13 @@ class PlatformSheet(Sheet):
             if any(r==row for r in again[1:]):return "verified_after_uncertain"
             raise
         return "saved"
+    def known(self):
+        """Posting identities and URLs already stored, so they do not use up the detail cap."""
+        ids=set();urls=set()
+        for r in self.read(DB,"A:S")[1:]:
+            ids|=identities(r)
+            urls.update(re.findall(r"https?://[^\s;|<>]+"," ".join(str(r[i] or "") for i in (4,18) if i<len(r))))
+        return ids,urls
     def record_platform(self,name,status,found,details,reason,saved):
         # Only dedicated general rows are updated; disability runs get separate history.
         cov=self.read(COVER,"A1:H27")
@@ -314,8 +345,18 @@ def company_source(src,url):
         if urlsplit(url).hostname in x["hosts"] and re.search(x["detail"],url,re.I) and urlsplit(url).scheme=="https":
             return {**src,"company":x["company"],"hosts":x["hosts"],"detail":x["detail"]}
     return None
+BLOCK_CODES=(401,403,429,503)
+def is_blocked(exc):
+    return isinstance(exc,HTTPError) and exc.code in BLOCK_CODES or str(exc)=="access blocked"
+def is_transient(exc):
+    """Network trouble says nothing about the posting; 404/410 does."""
+    return is_blocked(exc) or isinstance(exc,OSError) and getattr(exc,"code",None) not in (404,410)
+def over_budget(args,share=1.0):
+    budget=getattr(args,"time_budget",0) or 0
+    return bool(budget and time.monotonic()-getattr(args,"started",time.monotonic())>budget*share)
+DISCOVERY_SHARE=.55 # Leave time for details, DB writes and the history record.
 def discover(src,args):
-    found={};errors=[];success=0; attempts=0
+    found={};errors=[];success=0; attempts=0;blocked=set()
     api=discover_api(src,args)
     if api is not None:
         raw,api_errors,api_attempts,api_success=api
@@ -325,6 +366,9 @@ def discover(src,args):
         errors.extend(api_errors);attempts+=api_attempts;success+=api_success
     # Approved API and public HTML are independent; an API failure does not block the latter.
     for listing in ([] if api is not None and not api[1] else src["urls"][:args.max_queries]):
+        if over_budget(args,DISCOVERY_SHARE):
+            errors.append("시간 예산으로 나머지 목록 미조회");break
+        if urlsplit(listing).hostname in blocked:continue
         attempts+=1
         try:
             page,raw=fetch_page(listing)
@@ -352,7 +396,7 @@ def discover(src,args):
         except Exception as e:
             errors.append(db_error(e))
             # A blocked host is not hammered with many repeated attempts.
-            if isinstance(e,HTTPError) and e.code in (401,403,429,503):break
+            if is_blocked(e):blocked.add(urlsplit(listing).hostname)
         time.sleep(.35)
     # Search provider is complementary and never treated as official complete coverage.
     if os.getenv("BRAVE_SEARCH_API_KEY"):
@@ -368,8 +412,10 @@ def atomic_report(path,results):
 def priority(row):
     d=row[8]
     return (0 if isinstance(d,(int,float)) else 1, d if isinstance(d,(int,float)) else 0, row[14]!="상")
-def run_source(src,args,sheet,result,checkpoint,recovery):
-    result.update(name=src["name"],status="부분 확인",found=0,details=0,saved=0,duplicates=0,errors=[],review=[],pending=[],verified=[],candidates=[],recovered=0,write_enabled=sheet is not None)
+def run_source(src,args,sheet,result,checkpoint,recovery,seen=None):
+    args.started=time.monotonic()
+    args.stop=lambda:over_budget(args,DISCOVERY_SHARE)
+    result.update(name=src["name"],status="부분 확인",found=0,details=0,saved=0,duplicates=0,errors=[],review=[],pending=[],verified=[],candidates=[],recovered=0,known_skipped=0,dropped=[],seen=dict(seen or {}),write_enabled=sheet is not None)
     def persist(row, recovery=False):
         if sheet is None:return
         result["pending"].append(row)
@@ -377,6 +423,10 @@ def run_source(src,args,sheet,result,checkpoint,recovery):
         try:
             status=sheet.save(row)
             if status=="duplicate":result["duplicates"]+=1
+            elif status=="similar":
+                url=next(iter(re.findall(r"https?://[^\s;|<>]+",row[18])),"")
+                result["review"].append({"url":url,"reason":"기존 공고와 유사: 재게시/다른 팀/중복 여부 확인 필요","company":row[1],"title":row[3]})
+                result["seen"][url]=stamp()
             else:
                 result["saved"]+=1;result["verified"].append(row)
                 if recovery:result["recovered"]+=1
@@ -384,9 +434,11 @@ def run_source(src,args,sheet,result,checkpoint,recovery):
         except Exception as e:
             result["errors"].append("DB 쓰기/재조회 오류 "+db_error(e))
         checkpoint()
+    blocked=set() # Hosts; one employer refusing access must not stop the others.
     def evaluate(url,label,is_recovery=False):
+        """Returns (row, settled). settled=False means the posting could not be checked."""
         actual=company_source(src,url) if src["key"]=="company" else src
-        if not actual:return
+        if not actual:return None,True
         try:
             page,_=fetch_page(url)
             if urlsplit(getattr(page,"final_url",url)).hostname not in actual["hosts"]:
@@ -394,48 +446,81 @@ def run_source(src,args,sheet,result,checkpoint,recovery):
             result["details"]+=1
             row,why=classify_detail(actual,url,label,page)
             if not row:
-                result["review"].append({"url":url,"reason":why});return
-            if is_recovery:return row
+                result["review"].append({"url":url,"reason":why});result["seen"][url]=stamp()
+                checkpoint();return None,True
+            if is_recovery:return row,True
             result["found"]+=1;result["candidates"].append(row);persist(row)
-        except Exception as e:result["review"].append({"url":url,"reason":"상세 접근/파싱 오류 "+db_error(e)});result["errors"].append("상세 "+db_error(e))
-        checkpoint()
+            return row,True
+        except Exception as e:
+            result["review"].append({"url":url,"reason":"상세 접근/파싱 오류 "+db_error(e)});result["errors"].append("상세 "+db_error(e))
+            if is_blocked(e):blocked.add(urlsplit(url).hostname)
+            gone=isinstance(e,HTTPError) and e.code in (404,410)
+            if not is_transient(e):result["seen"][url]=stamp()
+            checkpoint();return None,gone
     # Checkpoint all pending rows before network work, including a later source timeout.
     result["pending"].extend(recovery)
     checkpoint()
     for old in recovery:
         # Preserve original date after actual fresh detail check; never treat recovery as new result.
         url=next(iter(re.findall(r"https?://[^\s;|<>]+",old[18])),None)
-        if not url:continue
+        if not url or urlsplit(url).hostname in blocked:continue
         if src["key"]!="company" and not canonical_detail(src,url):continue
-        candidate=evaluate(url,old[3],True)
+        candidate,settled=evaluate(url,old[3],True)
         if candidate:
             result["pending"].remove(old)
             candidate[5]=old[5];persist(candidate,True)
+        elif settled:
+            # Closed, removed or no longer eligible: keep evidence, but stop retrying it forever.
+            result["pending"].remove(old)
+            result["dropped"].append({"row":old,"reason":result["review"][-1]["reason"] if result["review"] else "출처 불일치"})
+            checkpoint()
         else:
             checkpoint()
     if args.detail_url:
         items=[(u,"") for u in args.detail_url if (company_source(src,u) if src["key"]=="company" else canonical_detail(src,u))]
         errs=[];attempts=0;success=0
-    else:items,errs,attempts,success=discover(src,args)
-    result.update(list_attempts=attempts,lists_with_links=success,detail_links=len(items))
+    else:
+        items,errs,attempts,success=discover(src,args)
+        if sheet and items:
+            try:
+                ids,urls=sheet.known()
+                fresh=[(u,t) for u,t in items if u not in urls and (src["key"],source_number(src["key"],u)) not in ids]
+                result["known_skipped"]=len(items)-len(fresh)
+            except Exception as e:fresh=items;errs=errs+["기존 공고 조회 오류 "+db_error(e)]
+        else:fresh=items
+        # Unseen first, then least recently rejected; otherwise the same top N repeats every day.
+        # Entries no longer listed are forgotten.
+        listed={u for u,_ in items}
+        if items:result["seen"]={u:t for u,t in result["seen"].items() if u in listed}
+        links_total=len(items);items=sorted(fresh,key=lambda x:result["seen"].get(x[0],""))
+    if args.detail_url:links_total=len(items)
+    result.update(list_attempts=attempts,lists_with_links=success,detail_links=links_total)
     result["errors"]+=errs
     # Search results lack reliable deadlines on many sites. Store each confirmed candidate immediately.
+    skipped=0
     for url,label in items[:args.max_details]:
         if sheet and any("DB 쓰기/재조회 오류" in x for x in result["errors"]):
             result["review"].append({"url":url,"reason":"이전 저장 불확실로 상세 미실행"});continue
+        if urlsplit(url).hostname in blocked:
+            skipped+=1;continue
+        if over_budget(args):
+            result["errors"].append("시간 예산으로 나머지 상세 미조회");break
         evaluate(url,label);time.sleep(.4)
-    if not items and errs:
+    if skipped:result["errors"].append(f"상세 접근 차단으로 {skipped}건 미조회")
+    if blocked and not result["details"]:result["status"]="접근 실패"
+    if not links_total and errs:
         result["status"]="접근 실패" if any("HTTP" in e or "URLError" in e for e in errs) and success==0 else "목록 미확인"
     if result["pending"] and sheet:result["status"]="저장 미완료"
-    reason=f"목록 {success}/{attempts}; 상세 링크 {len(items)}; 상한 {args.max_details}; 전체 필터/마감순 미검증; 신규 후보 {result['found']}; 복구 {result['recovered']}; "+" | ".join(result["errors"][:5])
+    reason=f"목록 {success}/{attempts}; 상세 링크 {links_total} (기존 {result['known_skipped']} 제외); 상한 {args.max_details}; 전체 필터/마감순 미검증; 신규 후보 {result['found']}; 복구 {result['recovered']}; "+" | ".join(result["errors"][:5])
     result["reason"]=reason
     if sheet:
         try:
-            sheet.record_platform(src["name"],result["status"],result["found"] if items or success else "미확인",result["details"],reason,result["saved"])
+            sheet.record_platform(src["name"],result["status"],result["found"] if links_total or success else "미확인",result["details"],reason,result["saved"])
             result["history_verified"]=True
         except Exception as e:result["history_verified"]=False;result["errors"].append("이력 쓰기/재조회 오류 "+db_error(e));result["status"]="기록 미완료"
     checkpoint()
 
+HARD_FAILURES={"실행 오류","저장 미완료","기록 미완료","최종 재조회 불일치","최종 재조회 오류"}
 def main():
     p=argparse.ArgumentParser()
     p.add_argument("--source",action="append")
@@ -445,6 +530,7 @@ def main():
     p.add_argument("--max-queries",type=int,default=5)
     p.add_argument("--max-details",type=int,default=20)
     p.add_argument("--detail-url",action="append",help="Explicit real posting(s) for constrained integration validation")
+    p.add_argument("--time-budget",type=int,default=0,help="Seconds per source; 0 means unlimited")
     p.add_argument("--recover",type=Path)
     p.add_argument("--report",default="platform-report.json")
     a=p.parse_args()
@@ -455,14 +541,15 @@ def main():
     results=[];checkpoint=lambda:atomic_report(a.report,results)
     try:sheet=PlatformSheet() if a.write else None
     except Exception as e:
-        results.append({"status":"DB 초기화 실패","error":db_error(e)});checkpoint();return 2
+        results.append({"status":"DB 초기화 실패","error":db_error(e)});checkpoint();return 3
     old=[]
     if a.recover and a.recover.exists():
         old=json.loads(a.recover.read_text())
     for src in ss:
         result={};results.append(result)
         pending=[row for rec in old if rec.get("name")==src["name"] for row in rec.get("pending",[]) if isinstance(row,list) and len(row)==len(HEAD)]
-        try:run_source(src,a,sheet,result,checkpoint,pending)
+        seen={u:t for rec in old if rec.get("name")==src["name"] for u,t in (rec.get("seen") or {}).items()}
+        try:run_source(src,a,sheet,result,checkpoint,pending,seen)
         except Exception as e:
             result.update(name=src["name"],status="실행 오류");result.setdefault("errors",[]).append(db_error(e));checkpoint()
         print(src["name"],result.get("status"),"found",result.get("found","?"),"saved",result.get("saved","?"),"duplicates",result.get("duplicates","?"),"history",result.get("history_verified","dry-run"),flush=True)
@@ -477,6 +564,6 @@ def main():
             except Exception as e:
                 result["final_verification_error"]=db_error(e);result["status"]="최종 재조회 오류"
     checkpoint()
-    # Bounded searches are deliberately partial, not a false green status.
-    return 2
+    # 3: run/DB failure that needs attention. 2: bounded search, deliberately partial (never a false green).
+    return 3 if any(r.get("status") in HARD_FAILURES for r in results) else 2
 if __name__=="__main__":sys.exit(main())

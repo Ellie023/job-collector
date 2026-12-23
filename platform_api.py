@@ -36,6 +36,8 @@ def saramin_queries(src,args):
     out={};errors=[];attempts=0;success=0
     for day in ("today","tomorrow",None):
         for word in TECH_WORDS[:args.max_queries]:
+            if getattr(args,"stop",lambda:False)():
+                errors.append("시간 예산으로 나머지 API 검색 미조회");return out,errors,attempts,success
             for page in range(args.max_pages):
                 params={"access-key":key,"keywords":("장애인 " if src["disability"] else "")+word,"start":page,"count":100,"sort":"da","fields":"posting-date,expiration-date"}
                 if day:params["deadline"]=day
@@ -65,6 +67,8 @@ def work24_queries(src,args):
     if not key:return None
     out={};errors=[];attempts=0;success=0
     for word in TECH_WORDS[:args.max_queries]:
+        if getattr(args,"stop",lambda:False)():
+            errors.append("시간 예산으로 나머지 API 검색 미조회");return out,errors,attempts,success
         for pref in ("D","Y"):
             for page in range(1,args.max_pages+1):
                 attempts+=1

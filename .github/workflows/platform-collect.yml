@@ -14,13 +14,17 @@ on:
         description: 'Optional explicit public posting URL for validation (requires source)'
         type: string
         default: ''
+  # Dry-run smoke test, so this workflow can be verified before it reaches main.
+  pull_request:
+    paths: ['platform_*.py', 'tests/test_platform_*.py', '.github/workflows/platform-collect.yml']
   schedule:
     - cron: '30 21 * * *'
 permissions:
   contents: read
   actions: read
 concurrency:
-  group: core-job-collector
+  # Dry runs must not displace a queued production run (only one may wait per group).
+  group: ${{ github.event_name == 'pull_request' && format('platform-pr-{0}', github.ref) || 'core-job-collector' }}
   cancel-in-progress: false
 jobs:
   plan:
@@ -91,14 +95,36 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
         shell: bash
         run: |
-          args=(--source "$REQUESTED_SOURCE" --browser --max-queries 19 --max-details 25 --report platform-report.json)
+          args=(--source "$REQUESTED_SOURCE" --browser --max-queries 38 --max-details 25 --time-budget 840 --report platform-report.json)
+          if [[ "$EVENT_NAME" == "pull_request" ]]; then
+            args=(--source "$REQUESTED_SOURCE" --browser --max-queries 2 --max-details 3 --time-budget 180 --report platform-report.json)
+          fi
           [[ -n "$DETAIL_URL" ]] && args+=(--detail-url "$DETAIL_URL")
           if [[ "$EVENT_NAME" == "workflow_dispatch" && "$MANUAL_WRITE" == "true" ]] || [[ "$EVENT_NAME" == "schedule" && "$PLATFORM_ENABLE_WRITES" == "true" ]]; then
             args+=(--write)
             [[ -f previous/platform-report.json ]] && args+=(--recover previous/platform-report.json)
           fi
           # Bounded per-source timeout leaves time to archive checkpoint before job timeout.
-          timeout 16m python platform_collector.py "${args[@]}"
+          code=0
+          timeout 16m python platform_collector.py "${args[@]}" || code=$?
+          # Exit 2 = partial by design. A smoke test only fails on real errors (3, 124, ...).
+          [[ "$EVENT_NAME" == "pull_request" && "$code" == 2 ]] && code=0
+          exit "$code"
+      - name: Summarize result
+        if: always()
+        run: |
+          python - <<'PY'
+          import json,os
+          from pathlib import Path
+          p=Path("platform-report.json")
+          rows=json.loads(p.read_text()) if p.exists() else []
+          keys=("name","status","detail_links","known_skipped","details","found","saved","duplicates")
+          out=["|출처|상태|링크|기존 제외|상세|후보|저장|중복|","|"+"---|"*len(keys)]
+          out+=["|"+"|".join(str(r.get(k,"-")) for k in keys)+"|" for r in rows]
+          out+=[f"\n검토 {len(r.get('review',[]))}건, 미저장 {len(r.get('pending',[]))}건, 복구 종료 {len(r.get('dropped',[]))}건; 오류: "+("; ".join(r.get("errors",[])[:5]) or "없음") for r in rows]
+          if not rows:out=["보고서 없음"]
+          with open(os.environ["GITHUB_STEP_SUMMARY"],"a") as f:f.write("\n".join(out)+"\n")
+          PY
       - uses: actions/upload-artifact@v4
         if: always()
         with:
