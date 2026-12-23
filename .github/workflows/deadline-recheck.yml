@@ -1,0 +1,65 @@
+name: Deadline recheck (KST)
+on:
+  push:
+    branches: [feature/deadline-recheck]
+    paths:
+      - deadline_recheck.py
+      - deadline_sources.py
+      - test_deadline_recheck.py
+      - deadline_official_sources.json
+      - .github/workflows/deadline-recheck.yml
+  workflow_dispatch:
+    inputs:
+      write:
+        type: boolean
+        default: false
+        description: 'Explicitly write verified changes and new candidates'
+  schedule:
+    - cron: '0 3 * * *' # 12:00 KST
+permissions:
+  contents: read
+concurrency:
+  # Push checks never write to the live DB, so they need not wait for the collectors.
+  group: ${{ github.event_name == 'push' && 'deadline-recheck-check' || 'core-job-collector' }}
+  cancel-in-progress: false
+jobs:
+  recheck:
+    if: github.event_name != 'schedule' || vars.ENABLE_DEADLINE_RECHECK == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+      SPREADSHEET_ID: ${{ secrets.SPREADSHEET_ID }}
+      BRAVE_SEARCH_API_KEY: ${{ secrets.BRAVE_SEARCH_API_KEY }}
+      SARAMIN_API_KEY: ${{ secrets.SARAMIN_API_KEY }}
+      EVENT_NAME: ${{ github.event_name }}
+      MANUAL_WRITE: ${{ inputs.write }}
+      ENABLE_DEADLINE_RECHECK: ${{ vars.ENABLE_DEADLINE_RECHECK }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements.txt
+      - run: python -m unittest -v test_deadline_recheck
+      - name: Isolated Sheets write and readback test
+        if: github.event_name == 'push'
+        run: python deadline_recheck.py --integration-test
+      - name: Install Chromium for ordinary JS rendering
+        run: playwright install --with-deps chromium
+      - name: Live DB read and independent deadline checks
+        shell: bash
+        run: |
+          args=(--browser)
+          if [[ "$EVENT_NAME" == "workflow_dispatch" && "$MANUAL_WRITE" == "true" ]] || [[ "$EVENT_NAME" == "schedule" && "$ENABLE_DEADLINE_RECHECK" == "true" ]]; then
+            args+=(--write)
+          fi
+          code=0
+          python deadline_recheck.py "${args[@]}" | tee result.json || code=$?
+          { echo '```json'; cat result.json; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          # 2 = partial coverage: visible warning. 1 = fatal, 3 = nothing verified or write error: fail.
+          if [[ "$code" == 2 ]]; then
+            echo "::warning title=부분 완료::일부 공고 또는 출처를 확인하지 못했습니다. 실행 요약을 확인하세요."
+          else
+            exit "$code"
+          fi
