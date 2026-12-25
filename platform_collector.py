@@ -392,6 +392,10 @@ def is_transient(exc):
 def over_budget(args,share=1.0):
     budget=getattr(args,"time_budget",0) or 0
     return bool(budget and time.monotonic()-getattr(args,"started",time.monotonic())>budget*share)
+RECHECK_DAYS=7
+def recent_cutoff():
+    """Rejections stamped at or after this are not opened again; the posting may change later."""
+    return (now()-dt.timedelta(days=RECHECK_DAYS)).strftime("%Y-%m-%d %H:%M:%S")
 DISCOVERY_SHARE=.55 # Leave time for details, DB writes and the history record.
 def discover(src,args):
     found={};errors=[];success=0; attempts=0;blocked=set()
@@ -453,7 +457,7 @@ def priority(row):
 def run_source(src,args,sheet,result,checkpoint,recovery,seen=None):
     args.started=time.monotonic()
     args.stop=lambda:over_budget(args,DISCOVERY_SHARE)
-    result.update(name=src["name"],status="부분 확인",found=0,details=0,saved=0,duplicates=0,errors=[],review=[],pending=[],verified=[],candidates=[],recovered=0,known_skipped=0,dropped=[],seen=dict(seen or {}),write_enabled=sheet is not None)
+    result.update(name=src["name"],status="부분 확인",found=0,details=0,saved=0,duplicates=0,errors=[],review=[],pending=[],verified=[],candidates=[],recovered=0,known_skipped=0,recent_skipped=0,dropped=[],seen=dict(seen or {}),write_enabled=sheet is not None)
     def persist(row, recovery=False):
         if sheet is None:return
         result["pending"].append(row)
@@ -538,17 +542,19 @@ def run_source(src,args,sheet,result,checkpoint,recovery,seen=None):
                 result["known_skipped"]=len(items)-len(fresh)
             except Exception as e:fresh=items;errs=errs+["기존 공고 조회 오류 "+db_error(e)]
         else:fresh=items
-        # Unseen first, then least recently rejected; otherwise the same top N repeats every day.
-        # Entries no longer listed are forgotten.
-        listed={u for u,_ in items}
-        if items:result["seen"]={u:t for u,t in result["seen"].items() if u in listed}
-        links_total=len(items);items=sorted(fresh,key=lambda x:result["seen"].get(x[0],""))
+        # Postings rejected this week are not opened again; older rejections come after unseen ones.
+        # An old entry that is no longer listed is forgotten.
+        cutoff=recent_cutoff();listed={u for u,_ in items}
+        if items:result["seen"]={u:t for u,t in result["seen"].items() if u in listed or t>=cutoff}
+        links_total=len(items);waiting=[x for x in fresh if result["seen"].get(x[0],"")<cutoff]
+        result["recent_skipped"]=len(fresh)-len(waiting)
+        items=sorted(waiting,key=lambda x:result["seen"].get(x[0],""))
     if args.detail_url:links_total=len(items)
     result.update(list_attempts=attempts,lists_with_links=success,detail_links=links_total)
     result["errors"]+=errs
     # Search results lack reliable deadlines on many sites. Store each confirmed candidate immediately.
     skipped=0
-    for url,label in items[:args.max_details]:
+    for url,label in items[:args.max_details or None]:
         if sheet and any("DB 쓰기/재조회 오류" in x for x in result["errors"]):
             result["review"].append({"url":url,"reason":"이전 저장 불확실로 상세 미실행"});continue
         if urlsplit(url).hostname in blocked:
@@ -562,7 +568,7 @@ def run_source(src,args,sheet,result,checkpoint,recovery,seen=None):
     if not links_total and errs and not success:
         result["status"]="접근 실패" if any("HTTP" in e or "URLError" in e for e in errs) else "목록 미확인"
     if (result["pending"] or result.get("store_error")) and sheet:result["status"]="저장 미완료"
-    reason=f"목록 {success}/{attempts}; 상세 링크 {links_total} (기존 {result['known_skipped']} 제외); 상한 {args.max_details}; 전체 필터/마감순 미검증; 신규 후보 {result['found']}; 복구 {result['recovered']}; "+" | ".join(result["errors"][:5])
+    reason=f"목록 {success}/{attempts}; 상세 링크 {links_total} (기존 {result['known_skipped']}, 최근 {RECHECK_DAYS}일 탈락 {result['recent_skipped']} 제외); 상한 {args.max_details or '없음'}; 전체 필터/마감순 미검증; 신규 후보 {result['found']}; 복구 {result['recovered']}; "+" | ".join(result["errors"][:5])
     result["reason"]=reason
     if sheet:
         try:
@@ -579,7 +585,7 @@ def main():
     p.add_argument("--browser",action="store_true")
     p.add_argument("--max-pages",type=int,default=2)
     p.add_argument("--max-queries",type=int,default=5)
-    p.add_argument("--max-details",type=int,default=20)
+    p.add_argument("--max-details",type=int,default=20,help="0 means no count limit; needs --time-budget")
     p.add_argument("--detail-url",action="append",help="Explicit real posting(s) for constrained integration validation")
     p.add_argument("--time-budget",type=int,default=0,help="Seconds per source; 0 means unlimited")
     p.add_argument("--recover",type=Path,help="Encrypted recovery checkpoint")
@@ -589,7 +595,8 @@ def main():
     ss=[s for s in sources() if not a.source or s["name"] in a.source]
     if not ss or (a.source and len(ss)!=len(set(a.source))):p.error("unknown --source")
     if a.detail_url and len(ss)!=1:p.error("--detail-url requires exactly one source")
-    if a.max_queries<1 or a.max_details<1 or a.max_pages<1:p.error("positive bounds required")
+    if a.max_queries<1 or a.max_details<0 or a.max_pages<1:p.error("positive bounds required")
+    if not a.max_details and a.time_budget<1:p.error("--max-details 0 requires --time-budget")
     results=[]
     # A write without an encrypted recovery checkpoint is never authorized.
     try:

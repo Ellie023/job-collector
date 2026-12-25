@@ -66,6 +66,29 @@ class Coverage(unittest.TestCase):
         first=run(serve(calls,title="Frontend 인턴"),items)
         run(serve(calls,title="Frontend 인턴"),items,seen=first["seen"])
         self.assertEqual(sorted(calls),[u for u,_ in items])
+    def test_rejected_this_week_is_not_opened_again(self):
+        items=[(link(i),"백엔드") for i in range(1,5)]
+        ago=lambda days:(pc.now()-pc.dt.timedelta(days=days)).strftime("%Y-%m-%d %H:%M:%S")
+        seen={link(1):ago(1),link(2):ago(6.9),link(3):ago(7.1),"https://www.wanted.co.kr/wd/90":ago(2),"https://www.wanted.co.kr/wd/91":ago(9)}
+        calls=[];r=run(serve(calls,title="Frontend 인턴"),items,seen=seen,max_details=0)
+        self.assertEqual(calls,[link(4),link(3)]) # New first, then the rejection older than a week.
+        self.assertEqual(r["recent_skipped"],2)
+        # A listing cut short today must not forget this week's rejections.
+        self.assertIn("https://www.wanted.co.kr/wd/90",r["seen"]);self.assertNotIn("https://www.wanted.co.kr/wd/91",r["seen"])
+    def test_no_count_cap_still_stops_at_time_budget(self):
+        items=[(link(i),"백엔드") for i in range(1,301)];calls=[]
+        r=run(serve(calls,title="Frontend 인턴"),items,max_details=0);self.assertEqual(len(calls),300)
+        calls=[]
+        with patch("platform_collector.over_budget",side_effect=lambda a,share=1.0:len(calls)>=40):
+            r=run(serve(calls,title="Frontend 인턴"),items,max_details=0)
+        self.assertEqual(len(calls),40);self.assertIn("시간 예산으로 나머지 상세 미조회",r["errors"])
+    def test_no_cap_without_time_budget_is_refused(self):
+        with patch.object(sys,"argv",["x","--max-details","0"]),patch("sys.stderr"):
+            with self.assertRaises(SystemExit):pc.main()
+    def test_slow_sources_run_last(self):
+        from platform_sources import run_order,sources
+        names=[s["name"] for s in sources()];order=run_order(names)
+        self.assertEqual(sorted(order),sorted(names));self.assertEqual(order[-2:],["한국장애인고용공단","고용24(장애인 IT)"]);self.assertEqual(order[:2],["사람인","잡코리아"])
     def test_stored_links_skip_detail(self):
         calls=[];items=[(link(1),"백엔드"),(link(2),"백엔드"),(link(3),"백엔드")]
         r=run(serve(calls,company="B사"),items,Fake([row(number="1"),row(number="2")]))
