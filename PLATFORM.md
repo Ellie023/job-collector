@@ -16,7 +16,7 @@ python -m unittest discover -s tests -v
 python platform_collector.py --source 원티드 --browser --max-queries 3 --report platform-report.json
 ## 명시적 상세 URL 검증은 로컬 CLI에서만 수행한다(공개 Actions 입력/로그에 URL을 남기지 않음).
 ```
-GitHub Actions: Platform and public IT job collection. 예약은 06:00 KST, 처음에는 별도 변수 `PLATFORM_ENABLE_WRITES`를 설정하지 않는다(예약 dry-run). 수동 write는 사용자가 선택한 경우만. 검증 완료 전 기존 예약 작업과 core workflow를 중지/변경하지 않는다. 별도 일회성 파일럿 workflow는 검증 후 개발 브랜치에서도 제거했다. 실행 기록은 아래 링크에 남아 있다.
+GitHub Actions: Platform and public IT job collection. 예약은 01:00 KST, 처음에는 별도 변수 `PLATFORM_ENABLE_WRITES`를 설정하지 않는다(예약 dry-run). 수동 write는 사용자가 선택한 경우만. 검증 완료 전 기존 예약 작업과 core workflow를 중지/변경하지 않는다. 별도 일회성 파일럿 workflow는 검증 후 개발 브랜치에서도 제거했다. 실행 기록은 아래 링크에 남아 있다.
 
 ## 2026-12-23 파일럿 결과 (운영 전환 불가)
 - 기존 6개 + 새 단위 테스트 11개 통과 (로컬 및 첫 Actions).
