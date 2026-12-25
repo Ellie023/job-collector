@@ -10,7 +10,7 @@ from pathlib import Path
 from cryptography.fernet import Fernet, InvalidToken
 
 FIELDS=("name","write_enabled","pending","seen")
-COUNTS=("detail_links","known_skipped","details","found","saved","duplicates","list_attempts","lists_with_links")
+COUNTS=("detail_links","known_skipped","recent_skipped","details","found","saved","duplicates","list_attempts","lists_with_links")
 STATUSES={"부분 확인","접근 실패","목록 미확인","실행 오류","저장 미완료","기록 미완료","최종 재조회 불일치","최종 재조회 오류","DB 초기화 실패"}
 UNREACHED={"접근 실패","목록 미확인"}
 ERROR_TYPES={"HTTPError","HttpError","URLError","TimeoutError","ConnectionError","ConnectionResetError","RemoteDisconnected","RuntimeError","ValueError","TypeError","KeyError","OSError","ProviderError","ReportError","JSONDecodeError","SSLError","Error","PlaywrightTimeoutError","PermissionError","FileNotFoundError","IndexError","AttributeError"}

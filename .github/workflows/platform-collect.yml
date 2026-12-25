@@ -36,10 +36,11 @@ jobs:
         run: |
           python - <<'PY'
           import json,os
-          from platform_sources import sources
+          from platform_sources import run_order,sources
           requested=os.getenv("REQUESTED_SOURCE","")
           selected=[{"id":i,"name":s["name"]} for i,s in enumerate(sources()) if not requested or s["name"]==requested]
           if not selected:raise SystemExit("unknown source")
+          order=run_order([s["name"] for s in selected]);selected.sort(key=lambda s:order.index(s["name"]))
           with open(os.environ["GITHUB_OUTPUT"],"a") as f:f.write("matrix="+json.dumps({"include":selected},ensure_ascii=False)+"\n")
           PY
   collect:
@@ -116,7 +117,7 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
         shell: bash
         run: |
-          args=(--source "$REQUESTED_SOURCE" --browser --max-queries 38 --max-details 150 --time-budget 840 --report platform-report.json)
+          args=(--source "$REQUESTED_SOURCE" --browser --max-queries 38 --max-details 0 --time-budget 840 --report platform-report.json)
           if [[ "$EVENT_NAME" == "pull_request" ]]; then
             args=(--source "$REQUESTED_SOURCE" --browser --max-queries 2 --max-details 3 --time-budget 180 --report platform-report.json)
           fi

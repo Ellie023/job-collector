@@ -268,7 +268,7 @@ def classify_detail(src,url,label,page):
         kind="계약직"
     evidence=norm(" ".join([title,jd,qual,kind]))
     if CLOSED.search(evidence) or CLOSED.search(body[max(0,body.find(title)):max(0,body.find(title))+350]):return None,"마감 표시"
-    if not (TECH.search(title) or TECH_EXTRA.search(title) or (key=="kead" and (TECH.search(jd) or TECH_EXTRA.search(jd)))):return None,"기술 직무 근거 부족"
+    if not (TECH.search(title) or TECH_EXTRA.search(title) or (key=="kead" and (TECH.search(jd) or TECH_EXTRA.search(jd)))):return None,UNREAD if key=="kead" and not jd else "기술 직무 근거 부족"
     if FRONT.search(title) and not re.search(r"백엔드|backend|풀스택|full.?stack",title,re.I):return None,"프론트 전용"
     if NO_TECH.search(title) and not (STRONG.search(title+" "+jd) or TECH_EXTRA.search(title)):return None,"비기술 업무"
     if DEGREE.search(title) or DEGREE.search(qual):return None,"석박사 필수 또는 자격 재검토"
@@ -276,12 +276,12 @@ def classify_detail(src,url,label,page):
     limit,doubt=eligibility.strictest(eligibility.graduation_check(title,job.get("description"),jd,qual),eligibility.experience_check(title,job.get("description"),jd,qual))
     if limit=="제외":return None,doubt
     if not JUNIOR_EVIDENCE.search(evidence) and not ("관계없음" in qual or "경력 관계없음" in body[:3200]):
-        return None,"신입 허용 근거 부족"
+        return None,"신입 허용 근거 부족" if jd or qual else UNREAD
     disabled="미확인"
     if EXCLUSIVE.search(title+" "+qual):disabled="전용"
     elif DISABILITY.search(title+" "+qual+" "+jd):disabled="우대/전형 문구 확인"
     elif key=="kead":disabled="장애인 채용 경로; 전형 세부 미확인"
-    if src["disability"] and disabled=="미확인":return None,"장애인 전형 근거 부족"
+    if src["disability"] and disabled=="미확인":return None,"장애인 전형 근거 부족" if jd or qual else UNREAD
     region=eligibility.region_check(loc,company,eligibility.company_size(body))
     if region[0]=="제외":return None,region[1]
     deadline,note=deadline_serial(date)
@@ -392,6 +392,18 @@ def is_transient(exc):
 def over_budget(args,share=1.0):
     budget=getattr(args,"time_budget",0) or 0
     return bool(budget and time.monotonic()-getattr(args,"started",time.monotonic())>budget*share)
+RECHECK_DAYS=7
+# "seen" keeps one mark per URL. REJECTED + time: the posting was read and clearly does not fit.
+# A bare time: it was only tried (unreadable, error, cut off), so the next run may open it again.
+# Marks written before this distinction are bare, so they are never skipped.
+REJECTED="제외 "
+UNREAD="상세 본문 판독 부족"
+UNREAD_REASONS={UNREAD,"기업/직무 식별 불가"}
+def rejected_mark():return REJECTED+stamp()
+def mark_time(mark):return mark.removeprefix(REJECTED)
+def recent_cutoff():
+    """Rejections stamped at or after this are not opened again; the posting may change later."""
+    return (now()-dt.timedelta(days=RECHECK_DAYS)).strftime("%Y-%m-%d %H:%M:%S")
 DISCOVERY_SHARE=.55 # Leave time for details, DB writes and the history record.
 def discover(src,args):
     found={};errors=[];success=0; attempts=0;blocked=set()
@@ -453,7 +465,7 @@ def priority(row):
 def run_source(src,args,sheet,result,checkpoint,recovery,seen=None):
     args.started=time.monotonic()
     args.stop=lambda:over_budget(args,DISCOVERY_SHARE)
-    result.update(name=src["name"],status="부분 확인",found=0,details=0,saved=0,duplicates=0,errors=[],review=[],pending=[],verified=[],candidates=[],recovered=0,known_skipped=0,dropped=[],seen=dict(seen or {}),write_enabled=sheet is not None)
+    result.update(name=src["name"],status="부분 확인",found=0,details=0,saved=0,duplicates=0,errors=[],review=[],pending=[],verified=[],candidates=[],recovered=0,known_skipped=0,recent_skipped=0,dropped=[],seen=dict(seen or {}),write_enabled=sheet is not None)
     def persist(row, recovery=False):
         if sheet is None:return
         result["pending"].append(row)
@@ -464,7 +476,7 @@ def run_source(src,args,sheet,result,checkpoint,recovery,seen=None):
             elif status=="similar":
                 url=next(iter(re.findall(r"https?://[^\s;|<>]+",row[18])),"")
                 result["review"].append({"url":url,"reason":"기존 공고와 유사: 재게시/다른 팀/중복 여부 확인 필요","company":row[1],"title":row[3]})
-                result["seen"][url]=stamp()
+                result["seen"][url]=rejected_mark()
             else:
                 result["saved"]+=1;result["verified"].append(row)
                 if recovery:result["recovered"]+=1
@@ -477,6 +489,8 @@ def run_source(src,args,sheet,result,checkpoint,recovery,seen=None):
         """Returns (row, settled). settled=False means the posting could not be checked."""
         actual=company_source(src,url) if src["key"]=="company" else src
         if not actual:return None,True
+        # Marked before the request: a slow or failing link then waits behind untried ones next time.
+        result["seen"][url]=stamp()
         try:
             page,_=fetch_page(url)
             if urlsplit(getattr(page,"final_url",url)).hostname not in actual["hosts"]:
@@ -488,14 +502,15 @@ def run_source(src,args,sheet,result,checkpoint,recovery,seen=None):
                 if sheet:
                     try:sheet.hold(row,why)
                     except Exception as e:
-                        # Not "seen": the next run must try to record it again.
+                        # Stays a bare try: the next run must try to record it again.
                         result["store_error"]=True
                         result["errors"].append("DB 쓰기/재조회 오류 "+db_error(e))
                         result["review"].append({"url":url,"reason":"검토 대기 저장 오류"})
                         checkpoint();return None,False
                 row=None
             if not row:
-                result["review"].append({"url":url,"reason":why});result["seen"][url]=stamp()
+                result["review"].append({"url":url,"reason":why})
+                if why not in UNREAD_REASONS:result["seen"][url]=rejected_mark()
                 checkpoint();return None,True
             if is_recovery:return row,True
             result["found"]+=1;result["candidates"].append(row);persist(row)
@@ -505,7 +520,7 @@ def run_source(src,args,sheet,result,checkpoint,recovery,seen=None):
             result["review"].append({"url":url,"reason":"상세 접근/파싱 오류 "+db_error(e)});result["errors"].append("상세 "+db_error(e))
             if is_blocked(e):blocked.add(urlsplit(url).hostname)
             gone=isinstance(e,HTTPError) and e.code in (404,410)
-            if not is_transient(e):result["seen"][url]=stamp()
+            if gone:result["seen"][url]=rejected_mark()
             checkpoint();return None,gone
     # Checkpoint all pending rows before network work, including a later source timeout.
     result["pending"].extend(recovery)
@@ -538,17 +553,21 @@ def run_source(src,args,sheet,result,checkpoint,recovery,seen=None):
                 result["known_skipped"]=len(items)-len(fresh)
             except Exception as e:fresh=items;errs=errs+["기존 공고 조회 오류 "+db_error(e)]
         else:fresh=items
-        # Unseen first, then least recently rejected; otherwise the same top N repeats every day.
-        # Entries no longer listed are forgotten.
-        listed={u for u,_ in items}
-        if items:result["seen"]={u:t for u,t in result["seen"].items() if u in listed}
-        links_total=len(items);items=sorted(fresh,key=lambda x:result["seen"].get(x[0],""))
+        # Postings clearly rejected this week are not opened again. Untried ones come first, then
+        # the least recently tried, so links that keep failing cannot hold back the rest.
+        # An old entry that is no longer listed is forgotten.
+        cutoff=recent_cutoff();listed={u for u,_ in items}
+        if items:result["seen"]={u:t for u,t in result["seen"].items() if u in listed or mark_time(t)>=cutoff}
+        links_total=len(items);marks=result["seen"]
+        waiting=[x for x in fresh if not (marks.get(x[0],"").startswith(REJECTED) and mark_time(marks[x[0]])>=cutoff)]
+        result["recent_skipped"]=len(fresh)-len(waiting)
+        items=sorted(waiting,key=lambda x:mark_time(marks.get(x[0],"")))
     if args.detail_url:links_total=len(items)
     result.update(list_attempts=attempts,lists_with_links=success,detail_links=links_total)
     result["errors"]+=errs
     # Search results lack reliable deadlines on many sites. Store each confirmed candidate immediately.
     skipped=0
-    for url,label in items[:args.max_details]:
+    for url,label in items[:args.max_details or None]:
         if sheet and any("DB 쓰기/재조회 오류" in x for x in result["errors"]):
             result["review"].append({"url":url,"reason":"이전 저장 불확실로 상세 미실행"});continue
         if urlsplit(url).hostname in blocked:
@@ -562,7 +581,7 @@ def run_source(src,args,sheet,result,checkpoint,recovery,seen=None):
     if not links_total and errs and not success:
         result["status"]="접근 실패" if any("HTTP" in e or "URLError" in e for e in errs) else "목록 미확인"
     if (result["pending"] or result.get("store_error")) and sheet:result["status"]="저장 미완료"
-    reason=f"목록 {success}/{attempts}; 상세 링크 {links_total} (기존 {result['known_skipped']} 제외); 상한 {args.max_details}; 전체 필터/마감순 미검증; 신규 후보 {result['found']}; 복구 {result['recovered']}; "+" | ".join(result["errors"][:5])
+    reason=f"목록 {success}/{attempts}; 상세 링크 {links_total} (기존 {result['known_skipped']}, 최근 {RECHECK_DAYS}일 탈락 {result['recent_skipped']} 제외); 상한 {args.max_details or '없음'}; 전체 필터/마감순 미검증; 신규 후보 {result['found']}; 복구 {result['recovered']}; "+" | ".join(result["errors"][:5])
     result["reason"]=reason
     if sheet:
         try:
@@ -579,7 +598,7 @@ def main():
     p.add_argument("--browser",action="store_true")
     p.add_argument("--max-pages",type=int,default=2)
     p.add_argument("--max-queries",type=int,default=5)
-    p.add_argument("--max-details",type=int,default=20)
+    p.add_argument("--max-details",type=int,default=20,help="0 means no count limit; needs --time-budget")
     p.add_argument("--detail-url",action="append",help="Explicit real posting(s) for constrained integration validation")
     p.add_argument("--time-budget",type=int,default=0,help="Seconds per source; 0 means unlimited")
     p.add_argument("--recover",type=Path,help="Encrypted recovery checkpoint")
@@ -589,7 +608,8 @@ def main():
     ss=[s for s in sources() if not a.source or s["name"] in a.source]
     if not ss or (a.source and len(ss)!=len(set(a.source))):p.error("unknown --source")
     if a.detail_url and len(ss)!=1:p.error("--detail-url requires exactly one source")
-    if a.max_queries<1 or a.max_details<1 or a.max_pages<1:p.error("positive bounds required")
+    if a.max_queries<1 or a.max_details<0 or a.max_pages<1:p.error("positive bounds required")
+    if not a.max_details and a.time_budget<1:p.error("--max-details 0 requires --time-budget")
     results=[]
     # A write without an encrypted recovery checkpoint is never authorized.
     try:

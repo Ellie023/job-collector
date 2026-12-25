@@ -20,6 +20,11 @@ JK_HOST=["www.jobkorea.co.kr","m.jobkorea.co.kr","jobkorea.co.kr"]
 JAS_HOST=["jasoseol.com","secure.jasoseol.com"]
 WANTED_HOST=["www.wanted.co.kr","recruit.wanted.co.kr"]
 IT_GROUPS="94,160,161,172,173,174,162,175,176,177,178,163,179,180,181,182,164,165,166,167,168,169,170,171"
+# Run last: their sites answer slowly, and sources run one after another.
+SLOW=("한국장애인고용공단","고용24(장애인 IT)")
+def run_order(names):
+    """Fast sources first. Only the order changes; each source keeps its artifact ID."""
+    return sorted(names,key=lambda n:SLOW.index(n) if n in SLOW else -1)
 def sources():
     base=[
       make("사람인","saramin",[query(SARAMIN,searchword=w+" 신입") for w in TECH_WORDS],r"rec_idx=\d+",SARAMIN_HOST),
