@@ -16,6 +16,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 import eligibility
 import job_identity
+import sheets_quota
 from deadline_sources import LISTINGS, ListingError
 
 ROOT = Path(__file__).parent
@@ -252,8 +253,10 @@ def format_deadline(sheet,tab,number,row):
     dated=float(end).is_integer() and "마감 시각 표기 확인" not in str(row[17] if len(row)>17 else "")
     fmt={"type":"DATE","pattern":"yyyy-mm-dd"} if dated else {"type":"DATE_TIME","pattern":"yyyy-mm-dd hh:mm"}
     try:
-        tabs=sheet.api.get(spreadsheetId=sheet.id,fields="sheets(properties(sheetId,title))").execute(num_retries=2)["sheets"]
-        sid=next(t["properties"]["sheetId"] for t in tabs if t["properties"]["title"]==tab)
+        if tab not in sheet.tab_ids: # Tab IDs never change: one read per run, not one per posting.
+            tabs=sheet.api.get(spreadsheetId=sheet.id,fields="sheets(properties(sheetId,title))").execute(num_retries=2)["sheets"]
+            sheet.tab_ids={t["properties"]["title"]:t["properties"]["sheetId"] for t in tabs}
+        sid=sheet.tab_ids[tab]
         sheet.api.batchUpdate(spreadsheetId=sheet.id,body={"requests":[{"repeatCell":{
             "range":{"sheetId":sid,"startRowIndex":number-1,"endRowIndex":number,"startColumnIndex":8,"endColumnIndex":9},
             "cell":{"userEnteredFormat":{"numberFormat":fmt}},"fields":"userEnteredFormat.numberFormat"}}]}).execute(num_retries=2)
@@ -264,13 +267,14 @@ def format_deadline(sheet,tab,number,row):
     return True
 
 class Sheet:
+    tab_ids={}  # Replaced per instance on first use.
     def __init__(self):
         from google.oauth2.service_account import Credentials
         from googleapiclient.discovery import build
         raw=os.environ.get("GOOGLE_SERVICE_ACCOUNT_JSON")
         if not raw: raise RuntimeError("GOOGLE_SERVICE_ACCOUNT_JSON missing")
         cred=Credentials.from_service_account_info(json.loads(raw),scopes=["https://www.googleapis.com/auth/spreadsheets"])
-        self.id=os.environ["SPREADSHEET_ID"]; self.api=build("sheets","v4",credentials=cred,cache_discovery=False).spreadsheets()
+        self.id=os.environ["SPREADSHEET_ID"]; self.api=build("sheets","v4",credentials=cred,cache_discovery=False,requestBuilder=sheets_quota.request_builder()).spreadsheets()
         if self.read(DB,"A1:S1")[0]!=HEAD: raise RuntimeError("DB header mismatch; no writes")
     def read(self,tab,range_):
         return self.api.values().get(spreadsheetId=self.id,range=f"'{tab}'!{range_}",valueRenderOption="UNFORMATTED_VALUE").execute(num_retries=3).get("values",[])
@@ -288,8 +292,8 @@ class Sheet:
             if r and r[0]==company:
                 # Preserve successful timestamp and unknown consecutive-failure count.
                 success={"C":stamp(),"E":0} if status=="검색 성공" else {}
-                for col,val in {"B":stamp(),"D":status,"F":found,"G":details,"H":reason,**success}.items():
-                    self.api.values().update(spreadsheetId=self.id,range=f"'{COVER}'!{col}{i}",valueInputOption="RAW",body={"values":[[val]]}).execute(num_retries=2)
+                edits={"B":stamp(),"D":status,"F":found,"G":details,"H":reason,**success}
+                self.api.values().batchUpdate(spreadsheetId=self.id,body={"valueInputOption":"RAW","data":[{"range":f"'{COVER}'!{col}{i}","values":[[val]]} for col,val in edits.items()]}).execute(num_retries=2)
                 check=self.read(COVER,f"A{i}:H{i}")[0]
                 if check[0]!=company or check[3]!=status or check[5]!=found: raise RuntimeError("coverage readback mismatch")
                 break
@@ -441,5 +445,7 @@ def main():
             r={"company":src["company"],"status":"실행 오류","reason":str(e)[:500]}
         results.append(r); Path(a.report).write_text(json.dumps(results if a.show_candidates else [public_result(x) for x in results],ensure_ascii=False,indent=2),encoding="utf-8")
         print(r["company"],r["status"],"links",r.get("detail_links","미확인"),"details",r.get("details","미확인"),"found",r.get("found","미확인"),"nontech",r.get("nontech","미확인"),"saved",r.get("saved","미확인"),flush=True)
+        # Collector-made text only (error type and HTTP status); never the response or a posting.
+        if r["status"]=="실행 오류" and r["reason"].startswith("DB "): print("  "+r["reason"],flush=True)
     return exit_code(results)
 if __name__=="__main__": sys.exit(main())
