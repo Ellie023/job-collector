@@ -19,6 +19,7 @@ from collector import (ROOT, Parser, exit_code, DB, COVER, HISTORY, HEAD, HTML, 
 import deep_adapters
 import eligibility
 import job_identity
+import sheets_quota
 from job_identity import CORE_ALIASES
 
 TASK = "요일별 심층 탐색"
@@ -425,9 +426,9 @@ def collect_source(src,args,sheet=None):
     # itself identifies the same public URL with the same title.
     existing=sheet.read(DB,"A:S")[1:] if sheet else []
     scan=items if complete and all(x[2] is not None for x in items) else sorted(items,key=lambda x: (not (TECH.search(x[1]) and JUNIOR.search(x[1])),not TECH.search(x[1])))[:max(args.max_details,src.get("max_details",0))]
-    started=time.monotonic(); stopped=False
+    started=time.monotonic(); stopped=False; waited=sheets_quota.QUOTA.waited
     for url,label,info in scan:
-        if time.monotonic()-started>getattr(args,"source_seconds",240):
+        if time.monotonic()-started-(sheets_quota.QUOTA.waited-waited)>getattr(args,"source_seconds",240):
             # One slow or throttled site must not consume the whole day's run.
             stopped=True; errors.append("출처별 시간 한도 도달"); break
         if not TECH.search(label) and not JUNIOR.search(label) and info is None:
