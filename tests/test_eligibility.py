@@ -255,7 +255,7 @@ class Collectors(unittest.TestCase):
         row = ["wanted-1", "A사", "1", "백엔드", "", "", "", "", "수시"]+[""]*9+["https://www.wanted.co.kr/wd/1"]
         for db, count in (([c.HEAD, row], 0), ([c.HEAD], 1)):
             s = c.Sheet.__new__(c.Sheet); tabs = {c.DB: db, c.HISTORY: []}
-            s.read = lambda tab, rng: tabs[tab]; s.append_verified = lambda tab, rng, r: tabs[tab].append(r)
+            s.read = lambda tab, rng: tabs[tab]; s._append_verified = lambda tab, rng, r: tabs[tab].append(r)
             s.hold(row, "x"); s.hold(row, "x")
             self.assertEqual(len(tabs[c.HISTORY]), count)
 
