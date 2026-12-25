@@ -11,7 +11,7 @@
 | 시각 | 워크플로 | 확인 대상 | 예약 쓰기 변수 |
 | --- | --- | --- | --- |
 | 00:30 | [핵심 기업](.github/workflows/collect.yml) | [17개 기업](sources.json)의 공식 채용 목록과 상세 공고 | `ENABLE_WRITES` |
-| 01:00 | [플랫폼·공공 IT](.github/workflows/platform-collect.yml) | 일반 채용 플랫폼, 공공기관, 장애인 채용·우대 공고 | `PLATFORM_ENABLE_WRITES` |
+| 01:00 | [플랫폼·공공 IT](.github/workflows/platform-collect.yml) | 일반 채용 플랫폼, 공공기관, | `PLATFORM_ENABLE_WRITES` |
 | 04:10 | [교육·일경험](.github/workflows/training-collection.yml) | 부트캠프, 반도체 교육, 일경험, CJ Careers | JSON 보고서만 생성 |
 | 05:30 | [요일별 심층 탐색](.github/workflows/deep-collect.yml) | 평일에는 분야별 출처, 주말에는 이번 주 미확인 출처 | `ENABLE_DEEP_WRITES` |
 | 06:30 | [마감 재점검](.github/workflows/deadline-recheck.yml) | 오늘부터 모레까지 마감 예정인 기존 공고 | `ENABLE_DEADLINE_RECHECK` |
