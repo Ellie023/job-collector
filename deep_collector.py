@@ -18,6 +18,7 @@ from collector import (ROOT, Parser, exit_code, DB, COVER, HISTORY, HEAD, HTML, 
                        db_error, CLOSED)
 import deep_adapters
 import eligibility
+import job_fit
 import job_identity
 import sheets_quota
 from job_identity import CORE_ALIASES
@@ -173,7 +174,9 @@ def row_for(src,url,title,text,*,company="",location="",number="",posted="",dead
     if src.get("portal") and not company: return None,"실제 채용 기업 미확인"
     company=company or src["company"]
     if region_check(src,company,location,text)[0]=="제외": return None,"수도권 외 중소기업"
-    fit="상" if STRONG.search(title) or (TECH.search(title) and len(set(x.casefold() for x in STRONG.findall(text[:4000])))>=2) else "중" if TECH.search(title) else "하"
+    fit,unfit=job_fit.judge(title,company,text[:4000])
+    if not fit and unfit!=job_fit.NO_EVIDENCE: return None,unfit
+    fit=fit or "하"
     if fit=="하" and (src.get("public") or not (src.get("large") or src.get("global") or src.get("named"))): return None,"중 이상 조건 불충족"
     if re.search(r"2027\s*년?\s*(?:1\s*학기|spring semester).{0,45}(?:재학|enroll)",text,re.I): return None,"2027년 1학기 재학 필수 가능성; 검토"
     if not deadline:
