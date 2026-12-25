@@ -15,7 +15,7 @@ on:
         default: false
         description: 'Explicitly write verified changes and new candidates'
   schedule:
-    - cron: '30 21 * * *' # 06:30 KST
+    - cron: '34 19 * * *' # 04:34 KST
 permissions:
   contents: read
 concurrency:

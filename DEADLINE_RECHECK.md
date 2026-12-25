@@ -1,6 +1,6 @@
 # IT deadline recheck
 
-Independent deadline audit scheduled at 06:30 KST, ahead of the noon ChatGPT recheck. Existing ChatGPT schedules remain untouched.
+Independent deadline audit scheduled at 04:34 KST, ahead of the noon ChatGPT recheck. Existing ChatGPT schedules remain untouched.
 Default execution is **read only**. On main, scheduled execution is disabled until
 repository variable ENABLE_DEADLINE_RECHECK=true; manual dispatch defaults to read only.
 Do not enable parallel production writers before verifying results.

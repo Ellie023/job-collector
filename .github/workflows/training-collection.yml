@@ -11,7 +11,7 @@ on:
         type: string
         default: ''
   schedule:
-    - cron: '10 19 * * *' # 04:10 KST; only after merge to default branch
+    - cron: '14 17 * * *' # 02:14 KST; only after merge to default branch
 permissions:
   contents: read
 concurrency:
