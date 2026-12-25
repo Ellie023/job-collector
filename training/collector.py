@@ -1,13 +1,13 @@
 """Public training/work-experience evidence collector. No private Page credentials."""
 from __future__ import annotations
-import argparse, datetime as dt, hashlib, json, os, re, socket, time, urllib.request, urllib.parse, urllib.error
+import argparse, datetime as dt, hashlib, json, os, re, time, urllib.request, urllib.parse, urllib.error
 from pathlib import Path
 from html.parser import HTMLParser
 from concurrent.futures import ThreadPoolExecutor
 from zoneinfo import ZoneInfo
 from training.periods import signals
 from training.cj_careers import collect_cj
-from training.work24_programs import it_programs
+from training.work24_programs import programs, active_it
 
 SOURCES = Path(__file__).with_name("sources.json")
 KST = ZoneInfo("Asia/Seoul")
@@ -87,16 +87,6 @@ def fetch(url, timeout=15):
         if len(raw)>2_000_000: raise ValueError("response exceeded size limit")
         return raw.decode(r.headers.get_content_charset() or "utf-8",errors="replace")
 
-def unreachable(url, timeout=10, attempts=2):
-    """True when the server drops the TCP connection itself (e.g. a firewall).
-    Retrying or rendering cannot help then, and the block is not worked around."""
-    u=urllib.parse.urlsplit(url)
-    for _ in range(attempts):
-        try:
-            socket.create_connection((u.hostname,u.port or (443 if u.scheme=="https" else 80)),timeout).close(); return False
-        except OSError: pass
-    return True
-
 def retry_fetch(url, getter=fetch, attempts=3, sleep=time.sleep):
     """Retry transient server/network failures only; never retry forbidden/login."""
     for i in range(attempts):
@@ -109,16 +99,25 @@ def retry_fetch(url, getter=fetch, attempts=3, sleep=time.sleep):
             wait=(getattr(exc,"headers",None) or {}).get("Retry-After","")
             sleep(min(int(wait),15) if str(wait).isdigit() else 2*2**i)
 
+def is_portal_list(url):
+    return "selectWkexPrgmList" in urllib.parse.urlsplit(url).path
+
 def visit(url, getter=fetch, browser=None):
     errors=[]
     def attempt(method, call):
         try:
             html=call(url)
             evidence,links,gated=scan(html,url)
-            listed=program_signals(html,dt.datetime.now(KST)) if "selectWkexPrgmList" in url else None
+            status = "restricted" if gated else "evidence" if evidence else "partial"
+            meta = {}
+            if not gated and is_portal_list(url):
+                listed, meta = read_programs(html, dt.datetime.now(KST))
+                status = "evidence" if meta["verified"] else "partial"
+            else:
+                listed = [] if gated else signals(evidence,dt.datetime.now(KST))
             return {"url":url,"checked_at":now(),
-                    "status":"evidence" if evidence else "restricted" if gated else "partial",
-                    "evidence":evidence,"signals":listed if listed is not None else signals(evidence,dt.datetime.now(KST)),"fingerprint":digest(json.dumps(evidence,ensure_ascii=False)),
+                    "status":status, **({"portal":meta} if meta else {}),
+                    "evidence":evidence,"signals":listed,"fingerprint":digest(json.dumps(evidence,ensure_ascii=False)),
                     "links":links,"method":method,"attempt_errors":errors}
         except Exception as exc:
             errors.append({"method":method,"error":type(exc).__name__,"http_status":getattr(exc,"code",None)})
@@ -127,10 +126,16 @@ def visit(url, getter=fetch, browser=None):
     # Menus and filter tags count as weak evidence, so undated HTML is rendered too.
     # A password-protected page is reported, never opened another way.
     dated=lambda r: sum(bool(DATE.search(s)) for s in r["evidence"])
-    if browser and (not result or (result["status"]!="restricted" and not dated(result))) and not any(e["http_status"] in {401,403,429} for e in errors):
+    needs_render = not result or (result["status"] != "restricted" and (
+        result["status"] == "partial" if "portal" in result else not dated(result)))
+    if browser and needs_render and not any(e["http_status"] in {401,403,429} for e in errors):
         rendered=attempt("browser",browser)
         if rendered and result:
-            better=dated(rendered) or len(rendered["evidence"])>len(result["evidence"])
+            if "portal" in result:
+                better = rendered["status"] == "evidence" or (
+                    rendered.get("portal", {}).get("parsed", 0) > result["portal"]["parsed"])
+            else:
+                better = dated(rendered) or len(rendered["evidence"])>len(result["evidence"])
             links=list(dict.fromkeys(rendered["links"]+result["links"]))[:8]
             if better or (rendered["status"]=="restricted" and not result["evidence"]): result=rendered
             result["links"]=links
@@ -141,31 +146,36 @@ def visit(url, getter=fetch, browser=None):
             "http_status":next((e["http_status"] for e in errors if e["http_status"] is not None),None),
             "attempt_errors":errors,"evidence":[],"signals":[],"links":[]}
 
-def program_signals(html, now):
-    """One signal per IT programme on the youth portal listing."""
+def read_programs(html, now):
+    """Count all cards before filtering. Never infer an empty list from a failed parse."""
     p=Page(); p.feed(html)
+    text=norm(" ".join(p.visible).replace("\u200b", "").replace("\ufeff", ""))
+    rows=programs(text)
+    total=re.search(r"총\s*([\d,]+)\s*건",text)
+    expected=int(total[1].replace(",","")) if total else None
+    empty=expected==0 and not rows and "검색 결과가 존재하지 않습니다" in text
+    verified=empty or bool(rows and len(rows)==expected)
     out=[]
-    for x in it_programs(" ".join(p.visible),now.date()):
+    for x in active_it(rows,now.date()):
         text=f'{x["title"]} / {x["type"]} / {x["region"]} / {x["seats"]}명'
         value="upcoming" if x["start"]>now.date().isoformat() else "closes_today" if x["end"]==now.date().isoformat() else "open"
         out.append({"state":value,"reason":None,"start":x["start"],"end":x["end"],"end_time":None,"text":text,"context":[text]})
-    return out
+    return out, {"total":expected, "parsed":len(rows), "active_it":len(out), "verified":verified}
+
+def program_signals(html, now):
+    return read_programs(html, now)[0]
 
 def collect(source, getter=fetch, browser=None, follow=4):
     if source.get("adapter")=="cj_careers": return collect_cj(source,dt.datetime.now(KST))
-    dead={}
     pages=[]; visited=set(); roles=source.get("url_roles",{}); follow=source.get("follow",follow)
     today=dt.datetime.now(KST).date()
     queue=[(expand(u,today),roles.get(u,"primary"),True) for u in source["urls"]]; extra=0
     while queue:
         url,role,seed=queue.pop(0)
         if url in visited: continue
-        visited.add(url); host=site(url)
-        if getter is fetch and host in source.get("check_connection",[]) and host not in dead: dead[host]=unreachable(url)
-        if dead.get(host):
-            result={"url":url,"checked_at":now(),"status":"blocked","error":"connection dropped by server","http_status":None,
-                    "attempt_errors":[],"evidence":[],"signals":[],"links":[]}
-        else: result=visit(url,getter,browser)
+        visited.add(url)
+        # A direct socket probe need not use the same network path as HTTPS.
+        result=visit(url,getter,browser)
         result["role"]=role; result["seed"]=seed; pages.append(result)
         # Policy/identity and secondary announcements do not crawl unrelated content.
         if role not in {"primary","operator_fallback"}: continue
@@ -177,8 +187,10 @@ def collect(source, getter=fetch, browser=None, follow=4):
     live=[{**s,"url":p["url"],"role":p["role"]} for p in pages if p["role"] in {"primary","operator_fallback","secondary_notice"}
           for s in p["signals"] if s["state"] in LIVE]
     fallback=[p for p in pages if p["role"] in {"operator_fallback","secondary_notice"}]
+    # The homepage can answer even when the actual listing is missing.
+    listings=[p for p in seeds if is_portal_list(p["url"])]
     return {"source":source["id"],"kind":source["kind"],"coverage":"partial",
-            "primary_status":"evidence" if any(p["status"]=="evidence" for p in primary) else "unverified",
+            "primary_status":"evidence" if any(p["status"]=="evidence" for p in (listings or primary)) else "unverified",
             # Seeds decide source health; a followed link failing is recorded separately.
             "primary_gaps":[p["url"] for p in seeds if p["status"]!="evidence"],
             "followed_gaps":[p["url"] for p in primary if not p["seed"] and p["status"]!="evidence"],
@@ -219,8 +231,18 @@ def summary(results):
     for r in results:
         if r.get("listing"):
             n=r["listing"]; lines+=["",f'{r["source"]}: 전체 {n["total"]}건 중 {n["read"]}건 확인, 신입·인턴 가능 {n["entry_level"]}건, 그중 기술 직무 {n["matched"]}건',"","<details><summary>기술 직무로 보지 않은 신입·인턴 공고</summary>","",*[f"- {cell(t)}" for t in n["other_entry"]],"","</details>"]
-    if any(p["status"]=="blocked" for r in results for p in r["pages"]):
-        lines+=["","`blocked`: 해당 서버가 이 실행 환경의 연결을 받지 않음. 국내 PC에서 `--source` 로 실행해야 함."]
+        for page in r["pages"]:
+            if not is_portal_list(page["url"]):
+                continue
+            n=page.get("portal")
+            if not n:
+                lines+=["",f'{r["source"]}: 목록 미확인 ({cell(describe_gap(r,page["url"]))})']
+            else:
+                count=n["total"] if n["total"] is not None else "미확인"
+                check="목록 확인" if n["verified"] else "목록 미확인"
+                matched=f'{n["active_it"]}건' if n["verified"] else "미확인"
+                lines+=["",f'{r["source"]}: {check} · 표시 {count}건 / 읽음 {n["parsed"]}건 / 마감 전·당일 IT {matched} (해당 조회 범위 기준)']
+            lines+=["운영기관 공고는 별도 확인합니다. 포털 미확인이나 IT 분류 0건만으로 개발 일경험 모집이 없다고 판단하지 마세요."]
     lines+=["","### 검토할 모집 신호 (자격·마감은 원문 확인 필요)",""]
     live=[(r["source"],s) for r in results for s in r["live_signals"]]
     lines+=[f'- **{src}** `{s["state"]}` {s["start"] or "?"} ~ {s["end"] or "?"}: {cell((s["context"] or [s["text"]])[0][:160])}{" ("+s["reason"]+")" if s["reason"] else ""} — {s["url"]}' for src,s in live] or ["없음 (미확인 URL이 있으면 모집이 없다는 뜻이 아님)"]

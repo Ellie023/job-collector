@@ -40,10 +40,10 @@ Browser flag requires Playwright and Chromium. Reports are not committed. Add `-
 ## CJ Careers and the youth portal
 
 - `cj-careers` reads the whole public CJ Group listing and shows openings that accept new graduates or interns in technical jobs. The run is `complete` only when every advertised posting was read; an API change is reported as an error.
-- `yw.work24.go.kr` does not accept TCP connections from GitHub-hosted runners (checked 2026-12-23; `www.work24.go.kr` on the same network does). It is reported as `blocked` and not worked around. Run this source from a PC in Korea:
+- The youth portal uses the actual HTTPS response, not a raw TCP preflight. Connection failures are not evidence of a server-side block. For a local comparison, run:
 
 ```sh
 python -m training.collector --source youth-work24 --report reports/youth.json
 ```
 
-- The portal card parser was written from the listing's published text, not its HTML, so check the first local run against the website.
+- The parser removes zero-width spaces before matching. Compare the displayed total with parsed cards and active IT cards separately. Missing cards or a total larger than the page are reported as gaps, not as zero openings. A verified count covers only this query, not every operator or date.
