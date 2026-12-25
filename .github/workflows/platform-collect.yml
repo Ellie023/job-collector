@@ -116,7 +116,7 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
         shell: bash
         run: |
-          args=(--source "$REQUESTED_SOURCE" --browser --max-queries 38 --max-details 25 --time-budget 840 --report platform-report.json)
+          args=(--source "$REQUESTED_SOURCE" --browser --max-queries 38 --max-details 150 --time-budget 840 --report platform-report.json)
           if [[ "$EVENT_NAME" == "pull_request" ]]; then
             args=(--source "$REQUESTED_SOURCE" --browser --max-queries 2 --max-details 3 --time-budget 180 --report platform-report.json)
           fi

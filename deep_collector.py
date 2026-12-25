@@ -219,7 +219,7 @@ class DeepSheet(Sheet):
     def deep_rows(cov):
         return {r[0]:(i,r) for i,r in enumerate(cov,1) if i>=28 and len(r)>9 and r[8]=="요일별 심층"}
     def save(self,row):
-        rows=self.read(DB,"A:S")
+        rows=self.all_rows(DB)
         kind=job_identity.verdict(rows[1:],row,bulk=True)
         if kind=="review": self.note_review(row)
         if kind: return False

@@ -323,7 +323,7 @@ def match_kind(old,new):
 def duplicate(old,new):return match_kind(old,new)=="duplicate"
 class PlatformSheet(Sheet):
     def save(self,row):
-        existing=self.read(DB,"A:S")
+        existing=self.all_rows(DB)
         if existing[0]!=HEAD:raise RuntimeError("DB header mismatch")
         kinds={match_kind(r,row) for r in existing[1:]}
         if "duplicate" in kinds:return "duplicate"
@@ -340,7 +340,7 @@ class PlatformSheet(Sheet):
     def known(self):
         """Posting identities and URLs already stored, so they do not use up the detail cap."""
         ids=set();urls=set()
-        for r in self.read(DB,"A:S")[1:]:
+        for r in self.all_rows(DB)[1:]:
             ids|=identities(r)
             urls.update(re.findall(r"https?://[^\s;|<>]+"," ".join(str(r[i] or "") for i in (4,18) if i<len(r))))
         return ids,urls

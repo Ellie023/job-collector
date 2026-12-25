@@ -266,8 +266,11 @@ def format_deadline(sheet,tab,number,row):
         return False
     return True
 
+WHOLE={DB:"A:S",HISTORY:"A:I"}
+
 class Sheet:
-    tab_ids={}  # Replaced per instance on first use.
+    tab_ids={}; kept={}  # Replaced per instance on first use, never changed in place.
+    keep_seconds=180
     def __init__(self):
         from google.oauth2.service_account import Credentials
         from googleapiclient.discovery import build
@@ -278,7 +281,21 @@ class Sheet:
         if self.read(DB,"A1:S1")[0]!=HEAD: raise RuntimeError("DB header mismatch; no writes")
     def read(self,tab,range_):
         return self.api.values().get(spreadsheetId=self.id,range=f"'{tab}'!{range_}",valueRenderOption="UNFORMATTED_VALUE").execute(num_retries=3).get("values",[])
+    def all_rows(self,tab):
+        """Whole tab for duplicate checks. Re-read every few minutes, not once per posting:
+        this run's own appends are added below, and only outside edits can be missed meanwhile."""
+        kept=self.kept.get(tab)
+        if kept is None or time.monotonic()-kept[0]>=self.keep_seconds:
+            kept=(time.monotonic(),list(self.read(tab,WHOLE[tab]))); self.kept={**self.kept,tab:kept}
+        return kept[1]
     def append_verified(self,tab,range_,row):
+        try: target=self._append_verified(tab,range_,row)
+        except Exception:
+            self.kept={k:v for k,v in self.kept.items() if k!=tab} # Unknown result: read again next time.
+            raise
+        if tab in self.kept: self.kept[tab][1].append(list(row))
+        return target
+    def _append_verified(self,tab,range_,row):
         # Do not retry ambiguous append; caller checks DB next run.
         res=self.api.values().append(spreadsheetId=self.id,range=f"'{tab}'!{range_}",valueInputOption="RAW",insertDataOption="INSERT_ROWS",body={"values":[row]}).execute(num_retries=0)
         target=res["updates"]["updatedRange"]
@@ -300,7 +317,7 @@ class Sheet:
         else: raise RuntimeError("coverage source row missing")
         self.append_verified(HISTORY,"A:I",[stamp(),"핵심 기업 채용 수집",company,status,reason,0 if status=="검색 성공" else "미확인",found,details,f"Python 신규 저장·검증 {saved}건"])
     def save(self,row):
-        rows=self.read(DB,"A:S")
+        rows=self.all_rows(DB)
         kind=job_identity.verdict(rows[1:],row)
         if kind=="review": self.note_review(row)
         if kind: return False
@@ -308,13 +325,13 @@ class Sheet:
     def note_review(self,row,reason="같은 기업·직무의 재게시 또는 다른 팀 공고"):
         """Keep a doubtful posting visible in the private history tab, once per URL."""
         url=row[4] if str(row[4]).startswith("http") else next(reversed(job_identity.urls(row[18])),"")
-        past=self.read(HISTORY,"A:I")
+        past=self.all_rows(HISTORY)
         if any(len(r)>8 and r[1]==REVIEW_TASK and r[2]==row[1] and (str(r[8]).endswith("| "+url) if url else r[8]==f"{row[3]} | ") for r in past): return False
         self.append_verified(HISTORY,"A:I",[stamp(),REVIEW_TASK,row[1],"검토 필요",reason,"미확인",1,1,f"{row[3]} | {url}"])
         return True
     def hold(self,row,reason):
         """Doubtful eligibility: note it for review unless the DB already has this posting."""
-        if job_identity.verdict(self.read(DB,"A:S")[1:],row)=="duplicate": return False
+        if job_identity.verdict(self.all_rows(DB)[1:],row)=="duplicate": return False
         return self.note_review(row,reason)
 
 def browser_links(src,max_pages):

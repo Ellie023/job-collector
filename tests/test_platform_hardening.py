@@ -18,6 +18,7 @@ def row(title="백엔드 개발자",number="1",deadline="수시",company="A사")
 class Fake:
     def __init__(self,rows=()):self.rows=[pc.HEAD,*rows];self.history=[];self.notes=[]
     def read(self,tab=pc.DB,*a):return self.rows if tab==pc.DB else self.notes
+    def all_rows(self,tab):return self.read(tab)
     def append_verified(self,tab,rng,r):(self.rows if tab==pc.DB else self.notes).append(r)
     def record_platform(self,*a):self.history.append(a)
     save=pc.PlatformSheet.save

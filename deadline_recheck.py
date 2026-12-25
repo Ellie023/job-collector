@@ -951,7 +951,7 @@ def main():
         ap.error("limit must be 1–50")
     browser=BrowserFallback(args.browser)
     try:
-        sheet=Sheet()
+        sheet=Sheet(); sheet.keep_seconds=0 # Deadlines change in place here, so always read the current rows.
         if args.integration_test:
             integration_test(sheet)
             return 0

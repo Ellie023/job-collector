@@ -213,7 +213,7 @@ class Save(unittest.TestCase):
             tabs = {c.DB: [c.HEAD, wanted("111")], c.HISTORY: []}
             s = cls.__new__(cls)
             s.read = lambda tab, rng: tabs[tab]
-            s.append_verified = Mock(side_effect=lambda tab, rng, r: tabs[tab].append(r))
+            s._append_verified = Mock(side_effect=lambda tab, rng, r: tabs[tab].append(r))
             for _ in range(2): self.assertIn(s.save(wanted("222")), (False, "similar"))
             self.assertEqual(len(tabs[c.DB]), 2, cls)
             self.assertEqual([(h[1], h[3], h[8]) for h in tabs[c.HISTORY]], [(c.REVIEW_TASK, "검토 필요", "백엔드 개발자 | https://www.wanted.co.kr/wd/222")])

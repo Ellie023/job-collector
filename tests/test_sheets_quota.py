@@ -1,7 +1,9 @@
 import json, types, unittest
 from unittest.mock import patch
+import collector
+import platform_collector as pc
 import sheets_quota as q
-from collector import COVER, HISTORY, Sheet
+from collector import COVER, DB, HEAD, HISTORY, Sheet
 
 class Clock:
     def __init__(self): self.t=1000.0
@@ -71,5 +73,34 @@ class RecordTests(unittest.TestCase):
         s.record("토스","검색 성공",3,18,"이유",0)
         self.assertEqual(len(writes),1); self.assertEqual(cov[1][3:],["검색 성공",0,3,18,"이유"])
         self.assertEqual(history[0][0],HISTORY)
+
+class KeptRowsTests(unittest.TestCase):
+    """Duplicate checks read the whole sheet once per few minutes, not once per posting."""
+    def setUp(self):
+        self.clock=Clock(); p=patch.object(collector,"time",self.clock); p.start(); self.addCleanup(p.stop)
+        self.tabs={DB:[HEAD],HISTORY:[["실행 KST"]]}; self.reads=[]; self.broken=False
+        s=self.sheet=pc.PlatformSheet.__new__(pc.PlatformSheet)
+        def read(tab,rng): self.reads.append(tab); return [list(r) for r in self.tabs[tab]]
+        def append(tab,rng,row):
+            if self.broken: raise TimeoutError()
+            self.tabs[tab].append(list(row)); return "x"
+        s.read=read; s._append_verified=append
+    def row(self,n): return [f"wanted-{n}",f"회사{n}",str(n),f"백엔드 개발자{n}","미확인","","","","수시"]+[""]*9+[f"Python 원티드; https://www.wanted.co.kr/wd/{n}"]
+    def test_one_read_for_many_saves(self):
+        self.assertEqual([self.sheet.save(self.row(n)) for n in range(1,41)],["saved"]*40)
+        self.assertEqual(self.reads,[DB]); self.assertEqual(len(self.tabs[DB]),41)
+    def test_own_save_is_known_without_reading_again(self):
+        self.sheet.save(self.row(1)); self.assertEqual(self.sheet.save(self.row(1)),"duplicate"); self.assertEqual(self.reads,[DB])
+    def test_outside_edit_is_seen_after_three_minutes(self):
+        self.sheet.save(self.row(1)); self.tabs[DB].append(self.row(2)); self.clock.t+=181
+        self.assertEqual(self.sheet.save(self.row(2)),"duplicate")
+    def test_uncertain_append_forces_a_new_read(self):
+        self.sheet.save(self.row(1)); self.broken=True
+        with self.assertRaises(TimeoutError): self.sheet.save(self.row(2))
+        self.broken=False; self.tabs[DB].append(self.row(2)) # It had been written after all.
+        self.assertEqual(self.sheet.save(self.row(2)),"duplicate")
+    def test_review_notes_stay_once_per_url(self):
+        self.assertTrue(self.sheet.note_review(self.row(1))); self.assertFalse(self.sheet.note_review(self.row(1)))
+        self.assertEqual(self.reads,[HISTORY])
 
 if __name__=="__main__": unittest.main()
