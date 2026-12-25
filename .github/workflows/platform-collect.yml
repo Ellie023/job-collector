@@ -14,7 +14,7 @@ on:
   pull_request:
     paths: ['platform_*.py', 'tests/test_platform_*.py', '.github/workflows/platform-collect.yml']
   schedule:
-    - cron: '0 16 * * *' # 01:00 KST
+    - cron: '4 16 * * *' # 01:04 KST
 permissions:
   contents: read
   actions: read
