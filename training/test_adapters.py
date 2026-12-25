@@ -1,4 +1,5 @@
 import datetime as dt, unittest
+from unittest.mock import patch
 from training import collector
 from training.cj_careers import collect_cj
 from training.work24_programs import programs, it_programs
@@ -79,16 +80,85 @@ class PortalTests(unittest.TestCase):
     def test_expired_card_is_dropped(self):
         self.assertEqual(it_programs(self.CARD.format(t="백엔드", j="IT", r="서울"), dt.date(2026, 12, 27)), [])
 
-    def test_blocked_host_is_reported_without_requests(self):
-        original = collector.unreachable, collector.visit
-        collector.unreachable = lambda url: True
-        collector.visit = lambda *a: self.fail("no request after a dropped connection")
-        try:
-            r = collector.collect({"id": "p", "kind": "experience", "check_connection": ["example.com"], "urls": ["https://example.com/a"]})
-        finally:
-            collector.unreachable, collector.visit = original
-        self.assertEqual(r["pages"][0]["status"], "blocked")
-        self.assertIn("blocked", collector.summary([r]))
+    URL = "https://yw.work24.go.kr/d/a/selectWkexPrgmList.do"
+    HTML = ("<div>총 1건 프로젝트형 마감 D-day 공유 찜 서버 개발 직무 &#8203;IT "
+            "특화유형 \u200b해당없음 지역 \u200b서울 모집인원 &#x200b;2명 "
+            "모집기간 26-12-21 ~ 26-12-26\u200b 신청하기</div>")
+
+    def test_https_uses_configured_opener_without_socket_preflight(self):
+        from io import BytesIO
+        from email.message import Message
+        response = BytesIO(self.HTML.encode())
+        response.geturl = lambda: self.URL
+        response.headers = Message()
+        response.headers["Content-Type"] = "text/html; charset=UTF-8"
+        src = {"id":"youth-work24", "kind":"experience", "urls":[self.URL],
+               "check_connection":["yw.work24.go.kr"]}
+        with patch("socket.create_connection", side_effect=PermissionError(13, "denied")) as tcp, \
+             patch("urllib.request.urlopen", return_value=response) as request:
+            r = collector.collect(src)
+        tcp.assert_not_called()
+        request.assert_called_once()
+        self.assertEqual(r["primary_gaps"], [])
+        self.assertEqual(r["pages"][0]["portal"]["parsed"], 1)
+
+    def test_visible_html_and_hidden_spaces(self):
+        found, meta = collector.read_programs(self.HTML, NOW)
+        self.assertEqual(meta, {"total":1, "parsed":1, "active_it":1, "verified":True})
+        self.assertEqual(found[0]["text"], "서버 개발 / 프로젝트형 / 서울 / 2명")
+        self.assertEqual(found[0]["end"], "2026-12-26")
+
+    def test_35_cards_without_it_is_not_parse_failure(self):
+        doc = "총 35건" + (self.HTML.replace("총 1건", "").replace("IT", "경영·사무") * 35)
+        result = collector.visit(self.URL, lambda url: doc)
+        self.assertEqual(result["portal"], {"total":35, "parsed":35, "active_it":0, "verified":True})
+        self.assertEqual(result["status"], "evidence")
+        self.assertEqual(result["signals"], [])
+
+    def test_unparsed_or_missing_cards_remain_gaps(self):
+        for html in ["<p>모집기간 26-12-21 ~ 26-12-26 총 35건</p>", self.HTML.replace("총 1건","총 2건"), "총 0건", "<div>검색결과</div>"]:
+            r = collector.collect({"id":"p","kind":"experience","urls":[self.URL]},lambda u:html)
+            self.assertEqual(r["primary_gaps"], [self.URL])
+            self.assertIn("목록 미확인",collector.summary([r]))
+
+    def test_operator_signal_survives_unavailable_listing_and_healthy_homepage(self):
+        from urllib.error import HTTPError
+        home="https://yw.work24.go.kr/main.do"
+        org="https://example.org/program"
+        def getter(url):
+            if url==self.URL:
+                raise HTTPError(url,503,"unavailable",None,None)
+            return "<p>개발 프로젝트 모집 2027-01-01 ~ 2027-01-10</p>"
+        src={"id":"youth-work24","kind":"experience","urls":[self.URL,home,org],
+             "url_roles":{org:"operator_fallback"}}
+        result=collector.collect(src,getter)
+        self.assertEqual(result["primary_status"],"unverified")
+        self.assertEqual(result["primary_gaps"],[self.URL])
+        self.assertTrue(any(s["url"]==org and s["role"]=="operator_fallback" for s in result["live_signals"]))
+        self.assertIn("목록 미확인",collector.summary([result]))
+        self.assertIn("503",collector.summary([result]))
+
+    def test_partial_cards_never_report_zero_it(self):
+        src={"id":"youth-work24","kind":"experience","urls":[self.URL]}
+        result=collector.collect(src,lambda u:self.HTML.replace("총 1건", "총 35건").replace("IT","기타"))
+        self.assertNotIn("IT 0건",collector.summary([result]))
+        self.assertIn("목록 미확인",collector.summary([result]))
+
+    def test_explicit_empty(self):
+        page = collector.visit(self.URL, lambda u:"<div>총 0 건 검색 결과가 존재하지 않습니다.</div>")
+        self.assertEqual(page["status"], "evidence")
+        self.assertEqual(page["portal"]["parsed"], 0)
+
+    def test_browser_recovers_only_if_cards_read(self):
+        page = collector.visit(self.URL, lambda u:"<p>모집기간 26-12-21 ~ 26-12-26 총 1건</p>",lambda u:self.HTML)
+        self.assertEqual((page["method"], page["portal"]["parsed"]), ("browser",1))
+
+    def test_http_denial_is_preserved(self):
+        from urllib.error import HTTPError
+        def denied(url):
+            raise HTTPError(url,403,"denied",None,None)
+        page=collector.visit(self.URL,denied,lambda url:self.fail("must not render"))
+        self.assertEqual((page["status"], page["http_status"]), ("access_error",403))
 
 
 if __name__ == "__main__":
