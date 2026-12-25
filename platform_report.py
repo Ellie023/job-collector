@@ -14,7 +14,7 @@ COUNTS=("detail_links","known_skipped","details","found","saved","duplicates","l
 STATUSES={"부분 확인","접근 실패","목록 미확인","실행 오류","저장 미완료","기록 미완료","최종 재조회 불일치","최종 재조회 오류","DB 초기화 실패"}
 UNREACHED={"접근 실패","목록 미확인"}
 ERROR_TYPES={"HTTPError","HttpError","URLError","TimeoutError","ConnectionError","ConnectionResetError","RemoteDisconnected","RuntimeError","ValueError","TypeError","KeyError","OSError","ProviderError","ReportError","JSONDecodeError","SSLError","Error","PlaywrightTimeoutError","PermissionError","FileNotFoundError","IndexError","AttributeError"}
-FIXED_ERRORS=("복구 암호화 설정 오류","시간 예산으로 나머지 목록 미조회","시간 예산으로 나머지 상세 미조회","시간 예산으로 나머지 API 검색 미조회","검색 0건 응답이나 필터 적용 미확인","목록 링크 미확보","허가된 대체 검색 API 미설정")
+FIXED_ERRORS=("복구 암호화 설정 오류","시간 예산으로 나머지 목록 미조회","시간 예산으로 나머지 상세 미조회","시간 예산으로 나머지 API 검색 미조회","검색 0건 응답이나 필터 적용 미확인","목록 링크 미확보","허가된 대체 검색 API 미설정","로켓펀치 API 키 미등록","로켓펀치 API 채용공고 조회 승인 필요 HTTP 403","로켓펀치 신입 코드 미확인","로켓펀치 공고 링크 형식 미확인","로켓펀치 목록 응답 형식 변경","로켓펀치 상세 응답 형식 변경","로켓펀치 코드 응답 형식 변경")
 class ReportError(RuntimeError):pass
 
 def load_key(required=False):

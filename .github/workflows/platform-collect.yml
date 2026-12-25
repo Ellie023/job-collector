@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       source:
-        description: 'Exact source name (blank: all 11)'
+        description: 'Exact source name (blank: all active sources)'
         type: string
         default: ''
       write:
@@ -36,10 +36,10 @@ jobs:
         run: |
           python - <<'PY'
           import json,os
-          from platform_sources import sources
+          from platform_sources import sources,PAUSED
           requested=os.getenv("REQUESTED_SOURCE","")
-          selected=[{"id":i,"name":s["name"]} for i,s in enumerate(sources()) if not requested or s["name"]==requested]
-          if not selected:raise SystemExit("unknown source")
+          selected=[{"id":i,"name":s["name"]} for i,s in enumerate(sources()) if s["name"] not in PAUSED and (not requested or s["name"]==requested)]
+          if not selected:raise SystemExit("unknown or paused source")
           with open(os.environ["GITHUB_OUTPUT"],"a") as f:f.write("matrix="+json.dumps({"include":selected},ensure_ascii=False)+"\n")
           PY
   collect:
@@ -110,6 +110,8 @@ jobs:
           BRAVE_SEARCH_API_KEY: ${{ secrets.BRAVE_SEARCH_API_KEY }}
           SARAMIN_API_KEY: ${{ secrets.SARAMIN_API_KEY }}
           WORK24_API_KEY: ${{ secrets.WORK24_API_KEY }}
+          # Small daily budget: pull requests must not use it up.
+          ROCKETPUNCH_API_KEY: ${{ github.event_name != 'pull_request' && secrets.ROCKETPUNCH_API_KEY || '' }}
           PLATFORM_ENABLE_WRITES: ${{ vars.PLATFORM_ENABLE_WRITES }}
           REQUESTED_SOURCE: ${{ matrix.name }}
           MANUAL_WRITE: ${{ inputs.write }}

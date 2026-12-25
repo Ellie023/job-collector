@@ -5,6 +5,7 @@ from urllib.parse import urlencode, urlsplit, urlunsplit
 from urllib.request import Request, urlopen
 from xml.etree import ElementTree as ET
 from collector import KST, norm
+import rocketpunch_api
 from platform_sources import TECH_WORDS
 
 SARAMIN_API="https://oapi.saramin.co.kr/job-search"
@@ -86,6 +87,7 @@ def work24_queries(src,args):
     return out,errors,attempts,success
 
 def discover_api(src,args):
+    if src["key"]=="rocketpunch":return rocketpunch_api.queries(args)
     if src["key"]=="saramin":return saramin_queries(src,args)
     if src["key"]=="work24":return work24_queries(src,args)
     return None

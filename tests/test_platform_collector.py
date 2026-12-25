@@ -2,7 +2,7 @@ import json, unittest, tempfile
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
-from platform_collector import (Page, classify_detail, sources, canonical_detail, collect_links,
+from platform_collector import (Page, classify_detail, sources, PAUSED, canonical_detail, collect_links,
                                 duplicate, date_from, run_source, PlatformSheet, HEAD)
 from collector import deadline_serial
 
@@ -16,7 +16,7 @@ def posting(title="백엔드 엔지니어(신입)", company="테스트기업", b
 URL="https://www.wanted.co.kr/wd/12345"
 class PlatformTests(unittest.TestCase):
     def test_all_sources(self):
-        self.assertEqual(len(sources()),11)
+        self.assertEqual(len(sources()),12);self.assertEqual(sum(s["name"] not in PAUSED for s in sources()),10)
         self.assertEqual(sum(s["disability"] for s in sources()),6)
     def test_tracking_and_security(self):
         s=source("사람인")

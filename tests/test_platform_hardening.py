@@ -129,6 +129,6 @@ class ExitCodes(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             argv=["x","--source","원티드","--report",d+"/r.json"]
             for status,code in (("부분 확인",2),("저장 미완료",3)):
-                with patch.object(sys,"argv",argv),patch("builtins.print"),patch("platform_collector.run_source",side_effect=lambda s,a,sh,r,*_:r.update(name=s["name"],status=status)):
+                with patch.object(sys,"argv",argv),patch.object(pc,"PAUSED",{}),patch("builtins.print"),patch("platform_collector.run_source",side_effect=lambda s,a,sh,r,*_:r.update(name=s["name"],status=status)):
                     self.assertEqual(pc.main(),code)
 if __name__=="__main__":unittest.main()

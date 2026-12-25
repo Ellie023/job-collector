@@ -36,6 +36,7 @@ BOARDS = (
     ("jumpit", "jumpit.saramin.co.kr", re.compile(r"/position/(\d+)")),
     ("alio", "job.alio.go.kr", re.compile(r"/recruitview\.do\?(?:.*&)?idx=(\d+)", re.I)),
     ("incruit", "incruit.com", re.compile(r"[?&]job=(\d+)")),
+    ("rocketpunch", "rocketpunch.com", re.compile(r"/jobs/(\d+)")),
 )
 
 
@@ -116,7 +117,7 @@ def _known_number(value):
 BOARD_NAMES = {
     "사람인": "saramin", "잡코리아": "jobkorea", "자소설닷컴": "jasoseol", "원티드": "wanted",
     "슈퍼루키": "superrookie", "링커리어": "linkareer", "캐치": "catch", "점핏": "jumpit",
-    "잡알리오": "alio", "인크루트": "incruit", "고용24": "work24", "한국장애인고용공단": "kead",
+    "로켓펀치": "rocketpunch", "잡알리오": "alio", "인크루트": "incruit", "고용24": "work24", "한국장애인고용공단": "kead",
 }
 BOARD_KEYS = {name for name, _, _ in BOARDS} | {"work24", "kead"}
 BOARD_DOMAINS = {domain for _, domain, _ in BOARDS} | {"work24.go.kr", "kead.or.kr"}
