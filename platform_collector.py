@@ -7,6 +7,7 @@ from urllib.request import Request, urlopen
 from urllib.error import HTTPError
 from collector import Parser, HTML, Sheet, HEAD, DB, COVER, HISTORY, TECH, JUNIOR, FRONT, norm, structured, now, stamp, deadline_serial, db_error as core_db_error, browser_links
 import eligibility
+import job_fit
 import job_identity
 from platform_sources import sources, TECH_WORDS
 from platform_api import discover_api
@@ -271,6 +272,8 @@ def classify_detail(src,url,label,page):
     if not (TECH.search(title) or TECH_EXTRA.search(title) or (key=="kead" and (TECH.search(jd) or TECH_EXTRA.search(jd)))):return None,UNREAD if key=="kead" and not jd else "기술 직무 근거 부족"
     if FRONT.search(title) and not re.search(r"백엔드|backend|풀스택|full.?stack",title,re.I):return None,"프론트 전용"
     if NO_TECH.search(title) and not (STRONG.search(title+" "+jd) or TECH_EXTRA.search(title)):return None,"비기술 업무"
+    fit,unfit=job_fit.judge(title,company,jd)
+    if not fit:return None,UNREAD if unfit==job_fit.NO_EVIDENCE and not jd else unfit
     if DEGREE.search(title) or DEGREE.search(qual):return None,"석박사 필수 또는 자격 재검토"
     if experience_conflict(title+" "+qual):return None,"경력 필수 또는 상충"
     limit,doubt=eligibility.strictest(eligibility.graduation_check(title,job.get("description"),jd,qual),eligibility.experience_check(title,job.get("description"),jd,qual))
@@ -290,7 +293,6 @@ def classify_detail(src,url,label,page):
         if deadline < today or (deadline<today+(now().hour*60+now().minute)/1440 and deadline%1):return None,"확정 마감 경과"
     number=source_number(key,url)
     if not number: number=hashlib.sha256(url.encode()).hexdigest()[:16]
-    fit="상" if STRONG.search(title+" "+jd) else "중"
     # Platform posting dates are not employer official dates.
     return [key+"-"+number,company,number,title,url if src["official"] else "미확인",now().date().isoformat(),posted if src["official"] else "","",deadline,"미확인",kind or "미확인",qual[:650] or "신입 허용 근거 확인; 세부 자격 미확인",loc or "미확인",jd[:850] or title,fit,"미확인",disabled,"외부/공식 상세 확인; 잠정 적합도; 실제 접수 미확인; "+note,"Python "+src["name"]+"; "+url+(" ; 플랫폼 게시일 "+posted if posted and not src["official"] else "")],doubt or region[1]
 
