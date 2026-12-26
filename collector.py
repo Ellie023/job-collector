@@ -181,9 +181,14 @@ def render(url):
             page.wait_for_timeout(2000)
             h=HTML(); h.feed(page.content()); return h
 
-def listed_page(src,job,browser):
-    """(detail page carrying the listing's facts, whether the posting text itself was read)."""
-    page=fetch(job["url"]); listed=job.get("_text") or ""
+def listed_page(src,job,browser,second=False):
+    """(detail page carrying the listing's facts, whether the posting text itself was read).
+    second: the title says nothing about new graduates. When the listing's own text already shows
+    that the posting will not be saved, its page is not opened: that is most of a large board."""
+    listed=job.get("_text") or ""
+    enough=second and len(norm(listed))>=100 and (
+        eligibility.check(job["title"],listed)[0]=="제외" or not open_to_new(listed,job.get("_career","")))
+    page=HTML() if enough else fetch(job["url"])
     text=listed if len(norm(listed))>=100 else job_text(page,job["title"])
     if not text and browser:
         page=render(job["url"]); text=job_text(page,job["title"])
@@ -511,7 +516,7 @@ def collect(src, args, sheet):
         if second and not worth_reading(jobs[url]["title"] if jobs is not None else title,src["company"],"" if jobs is not None else title): continue
         try:
             if jobs is not None:
-                page,read=listed_page(src,jobs[url],args.browser)
+                page,read=listed_page(src,jobs[url],args.browser,second)
             else:
                 page=fetch(url)
                 # Do not treat a blank client-rendered shell as the posting.
@@ -544,7 +549,7 @@ def collect(src, args, sheet):
                 if limit!="제외" and not open_to_new(posted,jobs[url]["_career"] if jobs is not None else ""):
                     # Counted for every such posting; only the target roles are worth a review line each.
                     held+=1
-                    limit,why=("검토" if row[14]=="상" else "보류"),"신입 지원 가능 여부 미기재"
+                    limit,why=("검토","신입 지원 가능 여부 미기재") if row[14]=="상" else ("보류","신입 지원 가능 여부 미기재(건수만)")
             if row and not read and limit!="제외":
                 unread+=1
                 if not limit: limit,why="검토","상세 본문 미확인"
@@ -646,7 +651,7 @@ def main():
         except Exception as e:
             r={"company":src["company"],"status":"실행 오류","reason":str(e)[:500]}
         results.append(r); Path(a.report).write_text(json.dumps(results if a.show_candidates else [public_result(x) for x in results],ensure_ascii=False,indent=2),encoding="utf-8")
-        print(r["company"],r["status"],"links",r.get("detail_links","미확인"),"details",r.get("details","미확인"),"found",r.get("found","미확인"),"nontech",r.get("nontech","미확인"),"saved",r.get("saved","미확인"),"outcomes",r.get("outcome_counts",{}),flush=True)
+        print(r["company"],r["status"],"links",r.get("detail_links","미확인"),"details",r.get("details","미확인"),"found",r.get("found","미확인"),"nontech",r.get("nontech","미확인"),"saved",r.get("saved","미확인"),"outcomes",r.get("outcome_counts",{}),"held",r.get("held","미확인"),"reasons",public_result(r)["review_reasons"],flush=True)
         # Collector-made text only (error type and HTTP status); never the response or a posting.
         if r.get("store_error"): print("  "+public_result(r)["reason"],flush=True)
         if r.get("store_error"): break

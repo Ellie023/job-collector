@@ -57,6 +57,11 @@ class CoreScreening(unittest.TestCase):
         r, _ = self.run_job(job("Backend Engineer", "코드 리뷰, 신입 개발자 멘토링 및 신입 교육 경험"), Mock())
         self.assertEqual((r["found"], r["held"]), (0, 1))
 
+    def test_listing_text_that_rules_out_saving_needs_no_page(self):
+        for need, opened in (("경력 3년 이상", 0), ("서버 개발 경험", 0), ("신입 지원 가능", 1)):
+            _, fetch = self.run_job(job("Backend Engineer", need))
+            self.assertEqual(fetch.call_count, opened, need)
+
     def test_unread_posting_is_held_not_dropped(self):
         r, _ = self.run_job(job("Backend Engineer", None), Mock())
         self.assertEqual((r["found"], r["held"]), (0, 1))
