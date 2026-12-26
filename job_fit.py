@@ -8,9 +8,9 @@ import re
 I=re.I
 # Work that is not IT, whatever technology the title mentions.
 NOT_OURS=(
-    ("영업·마케팅",re.compile(r"영업|세일즈|마케팅|마케터|사업\s*(?:기획|개발|전략|제휴)|\bsales\b|\bmarket(?:ing|er)\b|business development|account (?:executive|manager)",I)),
+    ("영업·마케팅",re.compile(r"영업|세일즈|마케팅|마케터|사업\s*(?:기획|개발|전략|제휴)|\bsales\b|\bmarket(?:ing|er)\b|business development|account (?:executive|manager|strategist)",I)),
     ("외식·매장",re.compile(r"서빙|바리스타|주방|조리|캐셔|레스토랑|매장\s*(?:관리|판매|직원)",I)),
-    ("토목·설비·생산",re.compile(r"토목|건축|플랜트|육가공|용접|생산(?:직|관리|기술)?|설비|기계(?!\s*학습)|냉동|공조|\bcooling\b|\bUPS\b|\bBMS\b|보호\s*계전기|\bPLC\b|지그\s*설계|장비\s*설계|로켓|발사체|터보\s*펌프|하네스|현장\s*(?:서비스|시공)|field service",I)),
+    ("토목·설비·생산",re.compile(r"토목|건축|플랜트|육가공|용접|생산(?:직|관리|기술)?|설비|기계(?!\s*학습)|냉동|공조|\bcooling\b|\bUPS\b|\bBMS\b|보호\s*계전기|\bPLC\b|지그\s*설계|장비\s*설계|로켓|발사체|터보\s*펌프|하네스|현장\s*(?:서비스|시공)|조립|셋팅|field service|packaging|assembly|product quality|manufacturing engineer|mechanical engineer|electrical engineer",I)),
     ("반도체·소재",re.compile(r"회로\s*설계|\bRTL\b|\bMMIC\b|\bRF\b|물질|의약|화학",I)),
     ("경비·점검",re.compile(r"출동|경비|보안\s*(?:직(?!무)|요원)|순찰|점검\s*(?:요원|원)")),
     ("사무·금융",re.compile(r"사무|경영\s*지원|총무|회계|인사(?!이트)|입력|라벨링|펀드\s*운용|구매|에디터")),

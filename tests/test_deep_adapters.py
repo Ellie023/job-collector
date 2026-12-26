@@ -105,11 +105,12 @@ class AdapterTests(unittest.TestCase):
         page = d.ListingHTML("https://careers.ncsoft.com/"); page.feed("서버 시스템 운영 " * 40)
         with patch.object(d, "read_http", read), patch.object(d, "get_page", return_value=page), patch.object(d.time, "sleep"):
             r = d.collect_source(src("엔씨소프트"), args())
-        self.assertEqual(r["status"], "검색 성공"); self.assertEqual([c[3] for c in r["candidates"]], [nc[1]["jopenNm"], nc[2]["jopenNm"]])
-        self.assertEqual(r["candidates"][0][4], "https://careers.ncsoft.com/apply/view/2?companyId=NCH")
+        self.assertEqual(r["status"], "검색 성공"); self.assertEqual([c[3] for c in r["candidates"]], [nc[2]["jopenNm"]])
+        self.assertEqual(r["candidates"][0][4], "https://careers.ncsoft.com/apply/view/3?companyId=NCH")
+        self.assertIn("신입 지원 가능 여부 미확인", [x["reason"] for x in r["review"]]) # A contract job the list marks 경력.
         sg = [{"announceSeq": 9, "title": "Test Engineer 담당 (계약직)", "careerTypeNm": "경력무관", "hireTypeNm": "계약직", "endDate": "20991231"}]
         items, complete = a.fetch(src("스마일게이트"), reader(lambda u, b: {"announceCount": 1, "announce": sg}))
-        self.assertTrue(complete); self.assertEqual(items[0][2]["deadline"], "2099-12-31")
+        self.assertTrue(complete); self.assertEqual(items[0][2]["deadline"], "2099-12-31"); self.assertTrue(items[0][2]["_entry"])
         hw = [[{"sdNm": "한화시스템/ICT", "rtNm": "클라우드 엔지니어 신입 채용", "rtSeq": 1, "rtAcptEndDttm": "2099.12.27 15:00"}], [{"sdNm": "한화시스템/방산", "rtNm": "서버", "rtSeq": 2}]]
         items, complete = a.fetch(src("한화시스템 ICT"), reader(lambda u, b: {"data": {"hasNext": b["page"] == 0, "list": hw[b["page"]]}}))
         self.assertTrue(complete); self.assertEqual([i[2]["deadline"] for i in items], ["2099-12-27T15:00"])
@@ -122,7 +123,7 @@ class ListingTests(unittest.TestCase):
         self.assertTrue(d.card(s, "DevOps 엔지니어\n마감\nEngineering\n~ 2026.11.25 (23:59)")[3])
         body = "서버 운영 " * 60
         h = d.ListingHTML(s["url"]); h.final = "x"
-        h.feed('<a href="/jobs/1"><b>DevOps 엔지니어</b><i>마감</i><i>~ 2099.11.25 (23:59)</i></a><a href="/jobs/2"><b>서버 엔지니어</b><i>D-9</i><i>~ 2099.01.04 (23:59)</i></a>'
+        h.feed('<a href="/jobs/1"><b>DevOps 엔지니어</b><i>마감</i><i>~ 2099.11.25 (23:59)</i></a><a href="/jobs/2"><b>서버 엔지니어</b><i>신입</i><i>D-9</i><i>~ 2099.01.04 (23:59)</i></a>'
                '<a href="/jobs/3"><b>서버 개발자</b><i>경력 5년 이상</i></a>')
         page = d.ListingHTML(s["url"]); page.feed("<h1>공통 제목</h1>" + body)
         with patch.object(d, "get_page", lambda u: page if u.endswith(("1", "2", "3")) else h):

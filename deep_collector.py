@@ -29,10 +29,10 @@ TECH = re.compile(r"보안|취약점|아키텍트|머신러닝|DevSecOps|MLOps|m
 STRONG = re.compile(r"백엔드|서버|클라우드|인프라|분산|시스템|전산|네트워크|Docker|Kubernetes|Python|FastAPI|AWS|PostgreSQL|\b(?:backend|back-end|server|cloud|infra(?:structure)?|system|network|devops|sre|platform engineering|distributed|container)\b", re.I)
 PUBLIC_TECH = re.compile(r"백엔드|서버|클라우드|인프라|전산|정보시스템|시스템|정보보안|네트워크|DevOps|SRE|backend|server|cloud|infrastructure|network|system", re.I)
 JUNIOR = re.compile(r"신입|경력\s*무관|인턴|어시스턴트|주니어|졸업예정|경력\s*없이|\b(?:intern(?:ship)?|entry[- ]level|junior|new[- ]grad(?:uate)?|graduate|associate|assistant)\b", re.I)
-SENIOR = re.compile(r"경력직|시니어|수석|책임급|\b(?:senior|staff|principal|director|head of|lead engineer|manager)\b", re.I)
+SENIOR = re.compile(r"경력직|시니어|수석|책임급|\b(?:senior|staff|principal|director|head of|lead engineer|manager|expert|(?:engineer|developer|architect|scientist)\s*(?:[2-5]|I{2,3}|IV))\b", re.I)
 NONTECH = re.compile(r"인재\s*개발|신인\s*개발|\bHRD\b|디자이너|designer|account executive|partner management|사업개발|비즈니스 개발|영업|인사|마케팅|디자인|경영지원|콘텐츠 기획|기획자|회계|채용담당|business development|sales|marketing|recruiter|account manager|graphic design|human resources", re.I)
 FRONT = re.compile(r"프론트엔드|front[ -]?end|frontend", re.I)
-TALENT = re.compile(r"인재풀|인재DB|채용관심등록|expression of interest|talent pool|talent community", re.I)
+TALENT = re.compile(r"인재\s*(?:풀|Pool)|인재DB|채용관심등록|expression of interest|talent pool|talent community", re.I)
 KR = re.compile(r"대한민국|한국|서울|판교|성남|경기|인천|수원|대전|부산|대구|제주|광주|울산|세종|충청|충남|충북|전라|전남|전북|경상|경남|경북|강원|천안시|청주시|포항시|목포시|Seoul|South Korea|Republic of Korea|Korea(?:, Republic of)?|Pangyo|Seongnam|Incheon|Gyeonggi|Busan|Daejeon", re.I)
 REQUIRED_EXP = re.compile(r"(?:경력|실무)\s*(?:최소\s*)?[1-9]\d*\s*년\s*(?:이상|필수)|(?:at least|minimum(?: of)?)\s*[1-9]\d*\+?\s*years?|\b[1-9]\d*\+\s*years?\b|\b[1-9]\d*\s+years?\s+of\s+(?:[\w-]+\s+){0,5}experience|\b[1-9]\d*\s*[-–—~]\s*\d+\s*years?\b|\b[1-9]\d*\s+years?\s+(?:working|work|relevant|professional)\s+experience",re.I)
 # Korean word order "3년 이상의 백엔드 개발 경험"; not applied when the same line also accepts new grads.
@@ -77,6 +77,14 @@ def mandatory_segments(text):
     return out
 def evidence(text, loc):
     return "; ".join(x for x in (loc, "졸업·신입 조건 원문 확인 필요" if not JUNIOR.search(text) else "신입/인턴 관련 문구 확인; 졸업 조건 별도 확인") if x)
+
+# "경력 : 8 ~ 10년" beside a 신입 title: one of the two is wrong, so a person decides.
+YEARS_FIELD = re.compile(r"경력\s*[:：]\s*[2-9]\d*\s*(?:년|[~–-]\s*\d+\s*년)|경력\s*[:：]\s*1\d\s*(?:년|[~–-])")
+def entry_check(title, text, listed=False):
+    """검토 unless the posting, or the career field of its list (listed), admits a new graduate or intern."""
+    if not listed and not JUNIOR.search(f"{title} {text or ''}"): return "검토","신입 지원 가능 여부 미확인"
+    if any(YEARS_FIELD.search(s) and not OPEN_TO_NEW.search(s) for s in mandatory_segments(str(text or ""))): return "검토","신입 표기와 경력 요건 상충"
+    return "",""
 
 def source_error(exc):
     code=getattr(exc,"code",None)
@@ -164,7 +172,7 @@ def row_for(src,url,title,text,*,company="",location="",number="",posted="",dead
     if not TECH.search(title) and not (re.search(r"IT|정보통신|전산|디지털",title,re.I) and TECH.search(text)): return None,"기술직 미확보"
     if re.search(r"번역|통역|식자|로컬라이제이션|localization|translator|interpreter|화장품|수질|식품|품질관리|SCM 품질|제조 품질|품질검사",title,re.I) and not STRONG.search(title): return None,"비IT 직무"
     if (FRONT.search(title) and not re.search(r"풀스택|full.?stack|백엔드|backend",title,re.I)) or (NONTECH.search(title) and not re.search(r"기술지원|technical support|solutions architect|데이터 엔지니어",title,re.I)): return None,"제외 직무"
-    if SENIOR.search(title) or re.search(r"전문연구요원",title) or (re.search(r"경력",title) and not JUNIOR.search(title)) or (TITLE_EXP.search(title) and not OPEN_TO_NEW.search(title)) or re.search(r"postdoc",title,re.I) or any(REQUIRED_EXP.search(s) or DEGREE.search(s) or (KO_EXP.search(s) and not OPEN_TO_NEW.search(s)) for s in mandatory_segments(text)):
+    if SENIOR.search(title) or (re.search(r"전문연구요원|산업기능요원",title) and not OPEN_TO_NEW.search(title)) or (re.search(r"경력",title) and not JUNIOR.search(title)) or (TITLE_EXP.search(title) and not OPEN_TO_NEW.search(title)) or re.search(r"postdoc",title,re.I) or any(REQUIRED_EXP.search(s) or DEGREE.search(s) or (KO_EXP.search(s) and not OPEN_TO_NEW.search(s)) for s in mandatory_segments(text)):
         return None,"경력/학위 필수 또는 경력 전용"
     if src.get("public") and not PUBLIC_TECH.search(title+" "+text[:800]): return None,"공공 IT 범위 아님"
     # For global sources, only explicit job location in Korea is valid; a Korean filtered list is not enough.
@@ -465,7 +473,7 @@ def collect_source(src,args,sheet=None):
             details+=1; row,why=row_for(src,url,title,**fields)
             if not row:
                 review.append({"url":url,"title":title,"reason":why}); continue
-            limit,why=eligibility.strictest(eligibility.graduation_check(title,fields.get("text")),eligibility.experience_check(title,fields.get("text")),region_check(src,row[1],fields.get("location"),fields.get("text")))
+            limit,why=eligibility.strictest(eligibility.graduation_check(title,fields.get("text")),eligibility.experience_check(title,fields.get("text")),region_check(src,row[1],fields.get("location"),fields.get("text")),entry_check(f"{title} {label}",fields.get("text"),bool(info and info.get("_entry"))))
             if limit:
                 review.append({"url":url,"title":title,"reason":why})
                 if sheet and limit=="검토":
