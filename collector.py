@@ -110,11 +110,11 @@ def ascii_url(url):
     p=urllib.parse.urlsplit(url)
     return urllib.parse.urlunsplit((p.scheme,p.netloc,urllib.parse.quote(p.path,safe="/%:@!$&'()*+,;=-._~"),urllib.parse.quote(p.query,safe="=&%:+;/?@,-._~"),""))
 
-def fetch(url, timeout=15):
+def fetch(url, timeout=15, parser=HTML):
     url=ascii_url(url)
     req=urllib.request.Request(url,headers={"User-Agent":"CareerMonitor/1.0 (public job links; low frequency)","Accept":"text/html"})
     with urllib.request.urlopen(req,timeout=timeout) as r:
-        h=HTML(); h.feed(r.read(7_000_000).decode(r.headers.get_content_charset() or "utf-8",errors="replace")); return h
+        h=parser(); h.feed(r.read(7_000_000).decode(r.headers.get_content_charset() or "utf-8",errors="replace")); return h
 
 # 당근 stays on its HTML list: that works, and the API's other host would hide existing DB rows from the duplicate check.
 API_SOURCES={"네이버","네이버클라우드","카카오","라인플러스","쿠팡","우아한형제들","토스","메가존클라우드","베스핀글로벌","스마일샤크"}
@@ -130,10 +130,18 @@ def fetch_json(url, hosts, timeout=20, headers=None, body=None):
     if len(data)>30_000_000: raise ListingError("응답 크기 초과")
     return json.loads(data)
 
+def listing_request(url,hosts,**kw):
+    """Retry a timed-out listing read once. Never retry HTTP denials or writes."""
+    try: return fetch_json(url,hosts,**kw)
+    except (TimeoutError,urllib.error.URLError) as exc:
+        if not isinstance(getattr(exc,"reason",exc),TimeoutError): raise
+        time.sleep(1)
+        return fetch_json(url,hosts,**kw)
+
 def load_listing(company):
     """(jobs, complete, error) from the employer's own public JSON listing."""
     adapter,hosts,_,_=LISTINGS[company]
-    try: return (*adapter(lambda url,**kw: fetch_json(url,hosts,**kw),company),"")
+    try: return (*adapter(lambda url,**kw: listing_request(url,hosts,**kw),company),"")
     except ListingError as e: return [],False,"목록 API "+str(e)
     except urllib.error.HTTPError as e: return [],False,f"목록 API HTTP {e.code}"
     except Exception as e: return [],False,"목록 API "+type(e).__name__
@@ -221,7 +229,10 @@ def classify(src,url,label,page):
     identifier=job.get("identifier",{})
     number=str(identifier.get("value","")) if isinstance(identifier,dict) else str(identifier or "")
     if not number:
-        number=urllib.parse.parse_qs(urllib.parse.urlsplit(url).query).get("annoId",[""])[0] or urllib.parse.urlsplit(url).path.rstrip("/").split("/")[-1]
+        parts=urllib.parse.urlsplit(url)
+        key={"www.samsungcareers.com":"no","careers.gabia.com":"seq"}.get(parts.hostname,"annoId")
+        query=urllib.parse.parse_qs(parts.query)
+        number=query.get(key,[""])[0] or parts.path.rstrip("/").split("/")[-1]
     locations=job.get("jobLocation") or []
     if isinstance(locations,dict): locations=[locations]
     locs=[]
@@ -245,7 +256,7 @@ def same(a,b): return job_identity.classify(a,b)=="duplicate"
 
 def db_error(exc):
     # Public Actions logs must not expose request URL, spreadsheet ID or response body.
-    status=getattr(getattr(exc,"resp",None),"status",None)
+    status=getattr(exc,"code",None) if isinstance(exc,urllib.error.HTTPError) else getattr(getattr(exc,"resp",None),"status",None)
     return type(exc).__name__ + (f" HTTP {status}" if isinstance(status,int) else "")
 
 def format_deadline(sheet,tab,number,row):
@@ -318,24 +329,93 @@ class Sheet:
                 if check[0]!=company or check[3]!=status or check[5]!=found: raise RuntimeError("coverage readback mismatch")
                 break
         else: raise RuntimeError("coverage source row missing")
-        self.append_verified(HISTORY,"A:I",[stamp(),"핵심 기업 채용 수집",company,status,reason,0 if status=="검색 성공" else "미확인",found,details,f"Python 신규 저장·검증 {saved}건"])
+        # A completed record links one source to an Actions attempt, not to overall workflow success.
+        result=f"Python 신규 저장·검증 {saved}건"
+        run=os.getenv("GITHUB_RUN_ID",""); attempt=os.getenv("GITHUB_RUN_ATTEMPT","")
+        if os.getenv("GITHUB_ACTIONS")=="true" and run.isascii() and run.isdigit() and attempt.isascii() and attempt.isdigit():
+            result+=f"; Actions {run}/{attempt}"
+        self.append_verified(HISTORY,"A:I",[stamp(),"핵심 기업 채용 수집",company,status,reason,0 if status=="검색 성공" else "미확인",found,details,result])
     def save(self,row):
-        rows=self.all_rows(DB)
-        kind=job_identity.verdict(rows[1:],row)
-        if kind=="review": self.note_review(row)
-        if kind: return False
-        self.append_verified(DB,"A:S",row); return True
+        """Core save decision: True = verified new row, False = review, None = duplicate.
+        Only a verified append is truthy, as required by the deadline recheck too."""
+        kind=job_identity.verdict(self.all_rows(DB)[1:],row)
+        if kind=="duplicate": return None
+        if kind=="review":
+            self.note_review(row)
+            return False
+        if kind: raise ValueError("unknown identity decision")
+        self.append_verified(DB,"A:S",row)
+        return True
     def note_review(self,row,reason="같은 기업·직무의 재게시 또는 다른 팀 공고"):
         """Keep a doubtful posting visible in the private history tab, once per URL."""
         url=row[4] if str(row[4]).startswith("http") else next(reversed(job_identity.urls(row[18])),"")
-        past=self.all_rows(HISTORY)
-        if any(len(r)>8 and r[1]==REVIEW_TASK and r[2]==row[1] and (str(r[8]).endswith("| "+url) if url else r[8]==f"{row[3]} | ") for r in past): return False
-        self.append_verified(HISTORY,"A:I",[stamp(),REVIEW_TASK,row[1],"검토 필요",reason,"미확인",1,1,f"{row[3]} | {url}"])
-        return True
+        return note_posting(self,row[1],row[3],url,reason)
     def hold(self,row,reason):
         """Doubtful eligibility: note it for review unless the DB already has this posting."""
         if job_identity.verdict(self.all_rows(DB)[1:],row)=="duplicate": return False
         return self.note_review(row,reason)
+
+def note_posting(sheet,company,title,url,reason,*,shared=False):
+    past=sheet.all_rows(HISTORY)
+    key=f"{title} | {url}"
+    if any(len(r)>8 and r[1]==REVIEW_TASK and r[2]==company and
+           (r[8]==key if shared or not url else str(r[8]).endswith("| "+url)) for r in past): return False
+    sheet.append_verified(HISTORY,"A:I",[stamp(),REVIEW_TASK,company,"검토 필요",reason,"미확인",1,1,key])
+    return True
+
+class Cafe24Board(HTMLParser):
+    """Cafe24 embeds the JD in <dd> and repeats it in a table. Never submit the apply form."""
+    def __init__(self):
+        super().__init__()
+        self.openings=[]; self.cells=None; self.text=None
+    def handle_starttag(self,tag,attrs):
+        if tag=="dt":
+            self.cells=[]; self.text=[]
+        elif tag=="dd" and self.cells is not None:
+            self.text=[]
+        elif tag=="br" and self.text is not None: self.text.append("\n")
+    def handle_data(self,data):
+        if self.text is not None: self.text.append(data)
+    def handle_endtag(self,tag):
+        if tag=="dl": self.cells=self.text=None
+        if tag not in ("dt","dd") or self.text is None: return
+        self.cells.append("".join(self.text).strip()); self.text=None
+        if len(self.cells)==3:
+            title,period,body=self.cells
+            if title and "모집기간" in period and "마감" not in period and "지원하기" in body:
+                self.openings.append((norm(title),body))
+            self.cells=None
+
+def cafe24_board(src,sheet):
+    """No individual GET URL. A shared board must never identify an auto-saved row."""
+    review=[]; errors=[]; listings=[]; failed=False
+    try: listings=fetch(src["url"],parser=Cafe24Board).openings
+    except Exception as exc: errors.append("HTTP "+db_error(exc))
+    for title,body in listings:
+        if not technical(title) or business_only(title): continue
+        if not screen(title+" "+body[:900]): continue
+        why="공식 목록 내 공고: 개별 상세 URL·자격 확인 필요"
+        review.append({"url":src["url"],"label":title,"reason":why})
+        if sheet:
+            try: note_posting(sheet,src["company"],title,src["url"],why,shared=True)
+            except Exception as exc:
+                failed=True; errors.append("DB 검토 이력 오류: "+db_error(exc)); break
+    n=len(listings); status="부분 확인" if n else "접근 실패"
+    reason=(f"공식 목록 본문 {n}건; 개별 URL 없음·검토 전용 {len(review)}건; 페이지 범위 미검증"
+            if n else "모집 중인 본문 미확인(공고 없음 아님)")
+    if errors: reason+="; "+" | ".join(errors)
+    result=dict(company=src["company"],status=status,detail_links=0,inline_posts=n,found=0,details=n,
+                nontech=0,saved=0,reason=reason,store_error=failed,candidates=[],review=review)
+    return finish_company(result,sheet,0 if n else "미확인")
+
+def daangn_total(src,page,items):
+    """Only the unfiltered official board can prove coverage. Count distinct role IDs, not tags."""
+    if src["company"]!="당근" or src["url"]!="https://careers.daangn.com/jobs/": return None
+    totals=set(re.findall(r"(?<![0-9,])([0-9]+)\s*개의 공고가 열려있어요",norm(" ".join(page.body))))
+    if len(totals)!=1: return None
+    ids=[re.fullmatch(r"/jobs/role/([0-9]+)/?",urllib.parse.urlsplit(u).path) for u,_ in items]
+    if not ids or not all(ids) or len({m[1] for m in ids})!=len(ids): return None
+    return int(totals.pop())
 
 def browser_links(src,max_pages):
     # Browser rendering handles ordinary JS; it does not evade access controls.
@@ -349,7 +429,17 @@ def browser_links(src,max_pages):
             out=[]; seen=set()
             for _ in range(max_pages):
                 page.wait_for_timeout(1200)
-                chunk=page.locator("a[href]").evaluate_all("(els) => els.map(e => [e.href, (e.innerText||'').trim()])")
+                # Some boards hydrate long after the navigation menu. Wait once for the
+                # source's own posting pattern, not for a fixed number of unrelated links.
+                if not out:
+                    from playwright.sync_api import TimeoutError as BrowserTimeout
+                    try:
+                        page.wait_for_function(
+                            """detail => {const re=new RegExp(detail,'i');
+                               return [...document.links].some(a=>re.test(a.href) && a.innerText.trim());}""",
+                            arg=src["detail"],timeout=5500)
+                    except BrowserTimeout: pass  # The caller still labels an empty board unknown.
+                chunk=page.locator("a[href]").evaluate_all("(els) => els.map(e => [e.href, (e.innerText||e.getAttribute('aria-label')||e.title||'').trim()])")
                 signature=tuple(sorted(a[0] for a in chunk))
                 if signature in seen: break
                 seen.add(signature); out.extend(chunk)
@@ -360,19 +450,25 @@ def browser_links(src,max_pages):
             return out
 
 def collect(src, args, sheet):
+    if src.get("inline")=="cafe24":
+        return cafe24_board(src,sheet)
     errors=[]; found=0; details=0; saved=0; candidates=[]; review=[]; store_error=False
     jobs=None; complete=False; unread=0; nontech=0
+    # One outcome per provisional candidate. Eligibility holds are outside this denominator.
+    outcomes=[]; counts=dict(duplicate=0,review=0,unchecked=0,uncertain=0)
     if src["company"] in API_SOURCES:
         listed,complete,problem=load_listing(src["company"])
         if problem: errors.append(problem) # Fall back to the page's own links below.
         else: jobs={j["url"]:j for j in listed}
     if jobs is None:
-        try: raw=fetch(src["url"]).links
-        except Exception as e: raw=[]; errors.append("HTTP "+str(e)[:180])
-        if args.browser:
-            try: raw+=browser_links(src,args.max_pages)
-            except Exception as e: errors.append("Browser "+str(e)[:180])
+        try: listing=fetch(src["url"]); raw=listing.links
+        except Exception as e: listing=None; raw=[]; errors.append("HTTP "+db_error(e))
         items=links(src,raw)
+        expected=daangn_total(src,listing,items) if listing else None
+        complete=expected is not None and len(items)==expected
+        if args.browser and not complete:
+            try: items=links(src,raw+browser_links(src,args.max_pages))
+            except Exception as e: errors.append("Browser "+db_error(e))
     else:
         items=[(url,norm(j["title"]+" "+j["_career"])) for url,j in jobs.items() if j["_entry"] is not False and j["jobStatus"]!="closed"]
     total=len(items) if jobs is None else len(jobs)
@@ -381,7 +477,21 @@ def collect(src, args, sheet):
             if TECH.search(title): review.append({"url":url,"label":title,"reason":"신입·고용형태 판단 보류"})
             continue
         try:
-            page,read=listed_page(src,jobs[url],args.browser) if jobs is not None else (fetch(url),True)
+            if jobs is not None:
+                page,read=listed_page(src,jobs[url],args.browser)
+            else:
+                page=fetch(url)
+                # Do not treat a blank client-rendered shell as the posting.
+                read=bool(job_text(page,next((h for h in page.h1 if h),title)))
+                if args.browser and not read:
+                    page=render(url)
+                    read=bool(job_text(page,next((h for h in page.h1 if h),title)))
+                # Older boards without a verifiable total stay partial even in a lightweight preview.
+                if not args.browser and not complete and page.h1: read=True
+            if jobs is None and not read:
+                unread+=1
+                review.append({"label":title,"url":url,"reason":"공식 상세 본문 미확인"})
+                continue
             details+=1; row=classify(src,url,title,page)
             job=next(structured(page.jsonld),{}) if row else {}
             text=job.get("description") or "\n".join(page.body)
@@ -399,36 +509,62 @@ def collect(src, args, sheet):
                     try: sheet.hold(row,why)
                     except Exception as exc:
                         store_error=True
-                        raise RuntimeError("DB 저장 오류/결과 불확실: "+db_error(exc)) from None
+                        errors.append("DB 검토 이력 오류: "+db_error(exc))
             elif row:
                 found+=1; candidates.append(row)
-                if sheet:
+                if not sheet:
+                    outcome="unchecked"
+                else:
                     try:
-                        if sheet.save(row): saved+=1
+                        decision=sheet.save(row)
+                        if decision is True: saved+=1; outcome="saved"
+                        elif decision is None: outcome="duplicate"
+                        elif decision is False: outcome="review"
+                        else: raise ValueError("unknown save decision")
                     except Exception as exc:
+                        # An append might already have happened. Never guess or retry it.
                         store_error=True
-                        raise RuntimeError("DB 저장 오류/결과 불확실: "+db_error(exc)) from None
+                        outcome="uncertain"
+                        errors.append("DB 저장 오류/결과 불확실: "+db_error(exc))
+                if outcome!="saved": counts[outcome]+=1
+                outcomes.append({"url":url,"result":outcome})
             else: review.append({"url":url,"label":title,"reason":"상세 확인 후 필터/소속 불명"})
         except Exception as e:
-            errors.append("detail "+url+" "+str(e)[:150]); review.append({"url":url,"label":title,"reason":"상세/저장 오류"})
+            errors.append("detail "+db_error(e)); review.append({"url":url,"label":title,"reason":"상세/저장 오류"})
         if store_error: break
         time.sleep(.3)
     # No links from an HTML page means the list was not read, never that there are no jobs.
     # Only a listing that declares its own total can prove an empty result.
-    if jobs is not None and complete and not errors and not unread: status="검색 성공"
+    if complete and not errors and not unread: status="검색 성공"
     else: status="부분 확인" if total or complete else "접근 실패"
-    if jobs is None: scope=f"공식 상세 링크 {total}개; "+("페이지/필터 전체범위 미검증" if total else "목록을 읽지 못함(공고 없음 아님)")
+    if jobs is None:
+        scope=f"공식 상세 링크 {total}개; "+("페이지/필터 전체범위 미검증" if total else "목록을 읽지 못함(공고 없음 아님)")
+        if expected is not None:
+            scope=f"공식 목록 {expected}건; 고유 상세 링크 {total}개; "+("목록 수 일치" if complete else "정적 목록 불일치")
+        if unread: scope+=f"; 상세 본문 미확인 {unread}건"
     else: scope=f"공개 목록 API {total}건"+("(IT 직군)" if src["company"] in IT_ONLY else "")+("; 전 건 수신" if complete else "; 일부 페이지 누락")+(f"; 상세 본문 미확인 {unread}건" if unread else "")
-    reason=f"{scope}; 잠정 후보 {found}건; "+(f"비기술 제외 {nontech}건; " if nontech else "")+" | ".join(errors[:5])
-    result={"company":src["company"],"status":status,"detail_links":total,"found":found,"details":details,"nontech":nontech,"saved":saved,"reason":reason,"store_error":store_error,"candidates":candidates,"review":review}
+    parts=[scope,f"잠정 후보 {found}건"]
+    if nontech: parts.append(f"비기술 제외 {nontech}건")
+    if errors: parts.append(" | ".join(errors[:5]))
+    reason="; ".join(parts)
+    if found:
+        reason+=("; 기존 중복 {duplicate}건; 동일성 검토 {review}건; "
+                 "DB 미대조 {unchecked}건; 저장 판단·결과 미확인 {uncertain}건").format(**counts)
+    result={"outcomes":outcomes,"outcome_counts":counts,"company":src["company"],"status":status,"detail_links":total,"found":found,"details":details,"nontech":nontech,"saved":saved,"reason":reason,"store_error":store_error,"candidates":candidates,"review":review}
+    return finish_company(result,sheet,found if total or complete else "미확인")
+
+def finish_company(result,sheet,found):
+    """Losing the history write must not erase a successful DB readback from the report."""
     if sheet:
-        try: sheet.record(src["company"],status,found if total or complete else "미확인",details,reason,saved)
-        except Exception as exc: raise RuntimeError("DB 이력 저장 오류: "+db_error(exc)) from None
+        try:
+            sheet.record(result["company"],result["status"],found,result["details"],result["reason"],result["saved"])
+        except Exception as exc:
+            result.update(store_error=True,status="실행 오류",reason="DB 이력 저장 오류: "+db_error(exc)+"; "+result["reason"])
     return result
 
 def public_result(result):
     """Counts and status only: this repository's Actions logs and artifacts are public."""
-    out={k:v for k,v in result.items() if k not in ("candidates","review")}
+    out={k:v for k,v in result.items() if k not in ("candidates","review","outcomes")}
     out["reason"]=re.sub(r"https?://\S+","[url]",str(out.get("reason","")))
     reasons={}
     for x in result.get("review",[]): reasons[x["reason"]]=reasons.get(x["reason"],0)+1
@@ -464,8 +600,9 @@ def main():
         except Exception as e:
             r={"company":src["company"],"status":"실행 오류","reason":str(e)[:500]}
         results.append(r); Path(a.report).write_text(json.dumps(results if a.show_candidates else [public_result(x) for x in results],ensure_ascii=False,indent=2),encoding="utf-8")
-        print(r["company"],r["status"],"links",r.get("detail_links","미확인"),"details",r.get("details","미확인"),"found",r.get("found","미확인"),"nontech",r.get("nontech","미확인"),"saved",r.get("saved","미확인"),flush=True)
+        print(r["company"],r["status"],"links",r.get("detail_links","미확인"),"details",r.get("details","미확인"),"found",r.get("found","미확인"),"nontech",r.get("nontech","미확인"),"saved",r.get("saved","미확인"),"outcomes",r.get("outcome_counts",{}),flush=True)
         # Collector-made text only (error type and HTTP status); never the response or a posting.
-        if r["status"]=="실행 오류" and r["reason"].startswith("DB "): print("  "+r["reason"],flush=True)
+        if r.get("store_error"): print("  "+public_result(r)["reason"],flush=True)
+        if r.get("store_error"): break
     return exit_code(results)
 if __name__=="__main__": sys.exit(main())
