@@ -240,7 +240,32 @@ def hanwha(src, api, read):
     return list(out.values()), not more
 
 
-ADAPTERS = {"ncsoft": ncsoft, "smilegate": smilegate, "hanwha": hanwha, "oracle": oracle, "ashby": ashby, "amazon": amazon, "pcsx": pcsx, "workday": workday, "jumpit": jumpit}
+def kakaobank(src, api, read):
+    """The posting page renders its text later, so read the public notice data instead.
+
+    ONGOING leaves out closed notices, which the unfiltered search still returns."""
+    root = "https://recruit.kakaobank.com/api/notices/"; out = {}; total = None; page = 1
+    while total is None or len(out) < total:
+        d = get_json(read, root + "search", {"receiptFilterType": "ONGOING", "pageNumber": page, "pageSize": 20})
+        jobs = need(d.get("list"), list, "Kakao Bank schema"); total = need(need(d.get("paging"), dict, "Kakao Bank paging").get("totalElements"), int, "Kakao Bank total")
+        fresh = [j for j in jobs if j["recruitNoticeSn"] not in out]
+        if not fresh:
+            break
+        for j in fresh:
+            number = j["recruitNoticeSn"]
+            def load(number=number):
+                text = text_of(re.sub(r"(?is)<(style|script)\b.*?</\1>", " ", str(get_json(read, root + str(number)).get("contents") or "")))
+                kind = re.search(r"근무형태\s*[:：]\s*([^\n·]{1,40})", text)
+                place = re.search(r"근무지\s*[:：]\s*([^\n]{1,120})", text)
+                return dict(text=text, employment=kind[1].strip() if kind else "", location=re.sub(r"\s+", " ", place[1]).strip() if place else "")
+            out[number] = (f"https://recruit.kakaobank.com/jobs/{number}", j["recruitNoticeName"], dict(
+                text="", company=src["company"], number=str(number), posted=str(j.get("receiveStartDatetime") or "")[:10],
+                deadline=str(j.get("receiveEndDatetime") or "").replace(" ", "T") or None, official=True, _detail=load))
+        page += 1
+    return list(out.values()), len(out) == total
+
+
+ADAPTERS = {"kakaobank": kakaobank, "ncsoft": ncsoft, "smilegate": smilegate, "hanwha": hanwha, "oracle": oracle, "ashby": ashby, "amazon": amazon, "pcsx": pcsx, "workday": workday, "jumpit": jumpit}
 
 
 def fetch(src, read):

@@ -102,7 +102,7 @@ class AdapterTests(unittest.TestCase):
         nc = [{"jopenId": i, "jopenNo": f"2026-{i}", "regOpId": "NCH", "jopenNm": n, "startDt": "2026.12.21", "endDt": "2099.02.20", "channelNm": ch} for i, n, ch in
               ((1, "게임 서버 프로그래머 모집", "경력"), (2, "[계약직] 서버 시스템 엔지니어 모집", "경력"), (3, "서버 개발 인턴", "신입"))]
         read = reader(lambda u, b: {"result": {"data": {"record_count": 3, "record": nc[(int(b.split("page=")[1].split("&")[0])-1)*2:][:2]}}})
-        page = d.ListingHTML("https://careers.ncsoft.com/"); page.feed("서버 시스템 운영 " * 40)
+        page = d.ListingHTML("https://careers.ncsoft.com/"); page.feed("담당업무 서버 시스템 운영 우대사항 Linux " * 15)
         with patch.object(d, "read_http", read), patch.object(d, "get_page", return_value=page), patch.object(d.time, "sleep"):
             r = d.collect_source(src("엔씨소프트"), args())
         self.assertEqual(r["status"], "검색 성공"); self.assertEqual([c[3] for c in r["candidates"]], [nc[1]["jopenNm"], nc[2]["jopenNm"]])
@@ -115,12 +115,47 @@ class AdapterTests(unittest.TestCase):
         self.assertTrue(complete); self.assertEqual([i[2]["deadline"] for i in items], ["2099-12-27T15:00"])
 
 
+    def test_kakaobank_reads_open_notices_and_their_text(self):
+        need_years = "<style>.a{}</style><p>담당할 업무</p><p>· Kubernetes 운영</p><p>필수 경험과 역량</p><p>· 관련 경력이 3년 이상인 분</p><p>우대사항</p><p>· Linux</p>"
+        intern = "<p>담당할 업무</p><p>· 데이터센터 운영</p><p>필수 경험과 역량</p><p>· IT 인프라 이해</p><p>우대사항</p><p>· Linux</p><p>· 근무형태 : 정규직 전환형 인턴</p><p>· 근무지 : 판교오피스 (경기도 성남시)</p>"
+        notices = [dict(recruitNoticeSn=i, recruitNoticeName=n, receiveStartDatetime="2098-12-01 00:00:00", receiveEndDatetime="2099-01-04 23:59:59")
+                   for i, n in ((1, "플랫폼 엔지니어 - Kubernetes"), (2, "데이터센터 서버 운영 (채용연계형 인턴)"))]
+        def serve(u, body):
+            if u.endswith("/search"):
+                self.assertEqual(body["receiptFilterType"], "ONGOING"); p = body["pageNumber"]
+                return {"paging": {"totalElements": 2}, "list": notices[p-1:p]}
+            return {"contents": need_years if u.endswith("/1") else intern}
+        read = reader(serve); s = src("카카오뱅크"); items, complete = a.fetch(s, read)
+        self.assertTrue(complete); self.assertEqual(items[1][0], "https://recruit.kakaobank.com/jobs/2")
+        with patch.object(d, "source_listing", return_value=(items, True, [], True)):
+            r = d.collect_source(s, args())
+        self.assertEqual([c[2] for c in r["candidates"]], ["2"]); row = r["candidates"][0]
+        self.assertEqual(row[10], "인턴"); self.assertIn("경기도", row[12]); self.assertIn("데이터센터 운영", row[13])
+        self.assertEqual(r["review"][0]["reason"], "경력/학위 필수 또는 경력 전용")
+
+
 class ListingTests(unittest.TestCase):
+    def test_menu_only_page_is_held_not_graded(self):
+        s = {k: v for k, v in src("카카오뱅크").items() if k != "api"}
+        menu = "인재영입 일 진행 중 공고 일하는 방식 복리후생 지원 가이드 내 지원 현황 필터 초기화 직군 사원구분 직무 지원서 작성 About Us 공식 홈페이지 기술 블로그 개인정보처리방침 " * 3
+        h = d.ListingHTML(s["url"]); h.final = "x"
+        h.feed('<a href="/jobs/1"><b>수신업무 서버 개발자 신입</b><i>D-9</i><i>~ 2099.01.04 (23:59)</i></a>')
+        page = d.ListingHTML(s["url"]); page.feed("<p>수신업무 서버 개발자 신입</p>" + menu)
+        class Fake:
+            held = []; saved = []
+            def read(self, *a): return [[]]
+            def hold(self, row, why): self.held.append((row[3], why)); return True
+            def save(self, row): self.saved.append(row); return True
+        with patch.object(d, "get_page", lambda u: page if u.endswith("/1") else h):
+            r = d.collect_source(s, args(), Fake())
+        self.assertEqual(Fake.saved, []); self.assertEqual(r["candidates"], []); self.assertEqual(r["status"], "부분 확인")
+        self.assertEqual([x[0] for x in Fake.held], ["수신업무 서버 개발자 신입"]); self.assertIn("본문 미확인", Fake.held[0][1])
+
     def test_card_title_deadline_and_closed(self):
-        s = src("카카오뱅크")
+        s = {k: v for k, v in src("카카오뱅크").items() if k != "api"}
         self.assertEqual(d.card(s, "백엔드 엔지니어 (채용연계형 인턴)\nD-12\nInfra\n~ 2027.01.04 (23:59)")[0::2], ("백엔드 엔지니어 (채용연계형 인턴)", "2027-01-04T23:59"))
         self.assertTrue(d.card(s, "DevOps 엔지니어\n마감\nEngineering\n~ 2026.11.25 (23:59)")[3])
-        body = "서버 운영 " * 60
+        body = "담당업무 서버 운영 우대사항 Linux " * 20
         h = d.ListingHTML(s["url"]); h.final = "x"
         h.feed('<a href="/jobs/1"><b>DevOps 엔지니어</b><i>마감</i><i>~ 2099.11.25 (23:59)</i></a><a href="/jobs/2"><b>서버 엔지니어</b><i>D-9</i><i>~ 2099.01.04 (23:59)</i></a>'
                '<a href="/jobs/3"><b>서버 개발자</b><i>경력 5년 이상</i></a>')
@@ -131,7 +166,7 @@ class ListingTests(unittest.TestCase):
         self.assertEqual({x["reason"] for x in r["review"]}, {"마감 표시", "경력/학위 필수 또는 경력 전용"})
 
     def test_country_filtered_list_supplies_missing_location(self):
-        s = src("애플코리아"); h = d.ListingHTML(s["url"]); h.feed("<h1>Test Engineer</h1>" + "Build server systems. " * 20)
+        s = src("애플코리아"); h = d.ListingHTML(s["url"]); h.feed("<h1>Test Engineer</h1>" + "Responsibilities: build server systems. Qualifications: Linux. " * 10)
         with patch.object(d, "get_page", return_value=h):
             title, f = d.detail_fields(s, "https://jobs.apple.com/ko-kr/details/1", "Test Engineer", args())
         self.assertIsNotNone(d.row_for(s, "https://jobs.apple.com/ko-kr/details/1", title, **f)[0])

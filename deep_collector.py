@@ -395,6 +395,13 @@ def source_listing(src,args):
     if trace is not None and not found: trace["shapes"]=path_shapes(raw,trace.get("final") or src["url"])
     return found,ended,errors,loaded
 
+class EmptyBody(RuntimeError):
+    """The page answered, but only its menus were readable."""
+BODY=[re.compile(x,re.I) for x in (r"업무",r"자격",r"경험",r"역량",r"우대",r"responsib",r"qualif",r"experience",r"require",r"skills?\b")]
+def has_body(text,title):
+    text=norm(text).replace(norm(title),"")
+    return sum(bool(x.search(text)) for x in BODY)>=2
+
 def detail_fields(src,url,label,args):
     try: h=get_page(url)
     except Exception:
@@ -411,6 +418,7 @@ def detail_fields(src,url,label,args):
     if src.get("shared") and employer_key(company)!=employer_key(src["company"]): return title,None
     if not src.get("portal"): company=src["company"]
     if not j and len(norm(desc))<180: raise RuntimeError("detail unavailable")
+    if not j and not has_body(desc,title): raise EmptyBody("본문 미확인")
     if src.get("card_title"): desc=whole+"\n"+desc  # the card carries required experience and contract type
     jid=j.get("identifier",{})
     number=jid.get("value","") if isinstance(jid,dict) else jid
@@ -478,6 +486,16 @@ def collect_source(src,args,sheet=None):
                 try:
                     if sheet.save(row): saved+=1
                     else: duplicates+=1
+                except Exception as exc:
+                    store_error=True; errors.append("DB 쓰기/재조회 불확실 "+db_error(exc)); break
+        except EmptyBody:
+            # Never grade a posting on its title and the site menu.
+            errors.append("본문 미확인"); why="본문 미확인: 메뉴만 읽힘"
+            review.append({"url":url,"title":label,"reason":why})
+            name,_,ends,_=card(src,label)
+            row,_=row_for(src,url,name if src.get("card_title") else label,"",company=(info or {}).get("company",""),location=(info or {}).get("location",""),deadline=ends)
+            if row and sheet:
+                try: sheet.hold(row,why)
                 except Exception as exc:
                     store_error=True; errors.append("DB 쓰기/재조회 불확실 "+db_error(exc)); break
         except Exception as exc:

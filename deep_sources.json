@@ -457,7 +457,10 @@
     "url": "https://recruit.kakaobank.com/jobs",
     "detail": "/jobs/[0-9]+",
     "named": true,
-    "card_title": true
+    "card_title": true,
+    "api": {
+      "type": "kakaobank"
+    }
   },
   {
     "day": 4,
