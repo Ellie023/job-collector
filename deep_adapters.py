@@ -158,7 +158,7 @@ def jumpit(src, api, read):
                             posted=str(p.get("publishedAt") or "")[:10], location=p.get("location") or listed)
             out[j["id"]] = (f"https://jumpit.saramin.co.kr/position/{j['id']}", j["title"], dict(
                 text="", company=j["companyName"], location="; ".join(j.get("locations") or []), number=str(j["id"]),
-                deadline="수시" if j.get("alwaysOpen") else j.get("closedAt"), official=False, _detail=load))
+                deadline="수시" if j.get("alwaysOpen") else j.get("closedAt"), official=False, _detail=load, _entry=True))
         page += 1
     return list(out.values()), len(seen) == total
 
@@ -200,7 +200,7 @@ def ncsoft(src, api, read):
         for j in fresh:
             out[j["jopenId"]] = (f"https://careers.ncsoft.com/apply/view/{j['jopenId']}?companyId={j['regOpId']}", j["jopenNm"], dict(
                 text="", company=src["company"], number=j.get("jopenNo") or "", posted=(j.get("startDt") or "").replace(".", "-"),
-                deadline=(j.get("endDt") or "").replace(".", "-") or None, official=True, _page=True, _experienced=j.get("channelNm") == "경력"))
+                deadline=(j.get("endDt") or "").replace(".", "-") or None, official=True, _page=True, _experienced=j.get("channelNm") == "경력", _entry="신입" in str(j.get("channelNm") or "")))
         page += 1
     return list(out.values()), len(out) == total
 
@@ -218,7 +218,7 @@ def smilegate(src, api, read):
             end = str(j.get("endDate") or "")
             out[j["announceSeq"]] = (f"https://careers.smilegate.com/apply/announce/view?seq={j['announceSeq']}", j["title"], dict(
                 text="", company=src["company"], number=str(j["announceSeq"]), employment=j.get("hireTypeNm") or "",
-                deadline=f"{end[:4]}-{end[4:6]}-{end[6:]}" if re.fullmatch(r"\d{8}", end) else None, official=True, _page=True, _experienced=j.get("careerTypeNm") == "경력"))
+                deadline=f"{end[:4]}-{end[4:6]}-{end[6:]}" if re.fullmatch(r"\d{8}", end) else None, official=True, _page=True, _experienced=j.get("careerTypeNm") == "경력", _entry=bool(re.search("신입|무관", str(j.get("careerTypeNm") or "")))))
         page += 1
     return list(out.values()), len(out) == total
 
