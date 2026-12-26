@@ -199,7 +199,7 @@ class ListingTests(unittest.TestCase):
 
     def test_wording_never_means_zero(self):
         # KakaoBank shows "no openings" until its script loads the real list.
-        s = src("카카오뱅크"); h = d.ListingHTML(s["url"]); h.final = "x"
+        s = {k: v for k, v in src("카카오뱅크").items() if k != "api"}; h = d.ListingHTML(s["url"]); h.final = "x"
         h.feed('채용 중인 공고가 없습니다.<a href="/jobs/203574">인재풀 등록하기</a>')
         with patch.object(d, "get_page", return_value=h): r = d.collect_source(s, args())
         self.assertEqual(r["status"], "부분 확인")
