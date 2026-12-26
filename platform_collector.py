@@ -163,6 +163,15 @@ def jobkorea_location(page,addresses):
                 values.extend(v for cls,v in item[1:] if "text-[#222222]" in cls.split() and v and v not in ("미확인","지도보기","-"))
     return "; ".join(dict.fromkeys(values))
 
+OPEN_ENDED=re.compile(r"마감일\s*[:：]?\s*(?:상시\s*채용|채용\s*시\s*(?:까지|마감))")
+def jobkorea_open_ended(page,body):
+    """Open-ended postings carry a made-up validThrough one year after posting.
+
+    The posting's own description decides; the body is read only when it names no deadline."""
+    described=[norm(page.meta.get(k,"")) for k in ("description","og:description")]
+    stated=[x for x in described if "마감일" in x]
+    return any(OPEN_ENDED.search(x) for x in stated or [body])
+
 def classify_detail(src,url,label,page):
     key=src["key"]; job=next(structured(page.jsonld),{})
     body=norm(" ".join(page.body))
@@ -252,6 +261,7 @@ def classify_detail(src,url,label,page):
         elif isinstance(exp,str):exp=labeled_experience(exp)
         qual=norm((qual+" "+str(exp)).strip())
     if key=="jobkorea" and not loc:loc=jobkorea_location(page,[])
+    if key=="jobkorea" and jobkorea_open_ended(page,body):date="수시"
     # Strong evidence from actual detail, not mixed list text or general navigation.
     if key=="wanted":
         want_meta=pick_text(body,re.escape(company)+r"\s*[∙·]\s*",re.escape(title),160)

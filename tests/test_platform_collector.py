@@ -42,6 +42,20 @@ class PlatformTests(unittest.TestCase):
         self.assertIsNone(classify_detail(s,URL,"",posting(title="Frontend 인턴"))[0])
         self.assertIsNone(classify_detail(s,URL,"",posting(validThrough="2000-01-01"))[0])
         self.assertIsNone(classify_detail(s,URL,"",posting(title="서버 개발자 경력 3년 이상"))[0])
+    def test_jobkorea_open_ended_is_not_a_year_away(self):
+        s=source("잡코리아"); url="https://www.jobkorea.co.kr/Recruit/GI_Read/12345"
+        def deadline(body,description=""):
+            page=posting(body=body,validThrough="2099-11-23T15:00:00")
+            if description:page.feed(f'<meta name="description" content="{description}">')
+            row,why=classify_detail(s,url,"",page)
+            self.assertFalse(why);return row[8]
+        dated=deadline_serial("2099-11-23T15:00:00")[0]
+        self.assertEqual(deadline("접수기간 시작일 2098.11.24(화) 마감일 상시채용"),"수시")
+        self.assertEqual(deadline("본문","경력 : 신입, 마감일 : 상시채용"),"수시")
+        self.assertEqual(deadline("마감일 채용시까지"),"수시")
+        self.assertEqual(deadline("마감일 2099.11.23(월)"),dated)
+        # Another posting's label in the page must not override this posting's own date.
+        self.assertEqual(deadline("추천 공고 마감일 상시채용","경력 : 신입, 마감일 : 2099.11.23"),dated)
     def test_date(self):
         self.assertEqual(date_from("2027.01.15"),"2027-01-15")
         self.assertEqual(date_from("2027.01.15 24:00"),"2027-01-16T00:00:00")
