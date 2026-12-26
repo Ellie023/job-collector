@@ -149,10 +149,11 @@ def fetch_page(url, allowed):
         page.feed(data.decode(response.headers.get_content_charset() or "utf-8", errors="replace"))
         return final, page
 
-def fetch_json(url, allowed):
+def fetch_json(url, allowed, headers=None, body=None):
     if not authorized(url, allowed):
         raise AuditError("허용되지 않은 호스트")
-    request = req.Request(url, headers={"User-Agent":"CareerMonitor/1.0", "Accept":"application/json"})
+    data = json.dumps(body).encode() if body is not None else None
+    request = req.Request(url, data=data, headers={"User-Agent":"CareerMonitor/1.0", "Accept":"application/json", **({"Content-Type":"application/json"} if data else {}), **(headers or {})})
     with open_url(req.build_opener(Redirect(allowed)),request,20) as response:
         data = response.read(MAX_JSON+1)
     if len(data) > MAX_JSON:
@@ -171,7 +172,7 @@ class Listings:
         if name not in self.cache:
             adapter,api_hosts,_,_=LISTINGS[name]
             try:
-                self.cache[name]=(*adapter(lambda url:self.get(url,api_hosts),name),None)
+                self.cache[name]=(*adapter(lambda url,**kw:self.get(url,api_hosts,**kw),name),None)
             except Exception as exc:
                 self.cache[name]=([],False,"목록 API "+reason(exc))
         return self.cache[name]

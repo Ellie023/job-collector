@@ -15,5 +15,5 @@
  {"company":"베스핀글로벌","url":"https://bespinglobalrecruit.ninehire.site/career","detail":"/job_posting/[A-Za-z0-9]+","scope":"베스핀글로벌"},
  {"company":"가비아","url":"https://careers.gabia.com/","detail":"/recruit/view/[^/?#]+","scope":"가비아"},
  {"company":"카페24","url":"https://eckorea24.cafe24.com/newsroom/team/","detail":"/(?:recruit|jobs|job_posting|career)/[^/?#]+","scope":"채용 사이트 연결 검토 필요"},
- {"company":"스마일샤크","url":"https://www.smileshark.kr/","detail":"/(?:recruit|jobs|job_posting|career)/[^/?#]+","scope":"채용 사이트 연결 검토 필요"}
+ {"company":"스마일샤크","url":"https://smileshark.recruiter.co.kr/career/job","detail":"/career/jobs/[0-9]+","scope":"스마일샤크"}
 ]
