@@ -1,6 +1,7 @@
 """Conservative public career-page collector. No credentials in code."""
 import argparse
 import datetime as dt
+import difflib
 import hashlib
 import json
 import os
@@ -15,6 +16,7 @@ from html.parser import HTMLParser
 from pathlib import Path
 from zoneinfo import ZoneInfo
 import eligibility
+import job_fit
 import job_identity
 import sheets_quota
 from deadline_sources import LISTINGS, ListingError
@@ -41,9 +43,18 @@ def business_only(title):
 # Technical titles that TECH does not name: IDC/IT assistants, app testing, model research, open recruitment.
 IT_WORK = re.compile(r"(?<![A-Za-z])(?:IT|IDC|MLOps|LLM|NLP|R&D)(?![A-Za-z])|\b[Tt]est(?:ing)?\b|전산|데이터\s*센터|기술\s*(?:연구|지원)|연구\s*개발|정보(?:보호|통신|시스템)|머신\s*러닝|딥\s*러닝|공채|공개\s*채용|전\s*직군")
 CLOUD_COMPANY = re.compile(r"(?:NAVER|네이버|NHN|KT|메가존)\s*(?:CLOUD|클라우드)",re.I)
-def technical(text):
+def without_employer_tag(text,company):
+    """Drop '[메기존클라우드]' as well as '[메가존클라우드]': a misspelt employer tag is still the employer.
+    '[클라우드] 운영' stays, because that tag describes the job."""
+    names=[re.sub(r"\W","",n).casefold() for n in (company,*(LISTINGS[company][3] if company in LISTINGS else ())) if n]
+    def tag(m):
+        x=re.sub(r"\W","",m[1]).casefold()
+        ours=any(abs(len(x)-len(n))<=1 and difflib.SequenceMatcher(None,x,n).ratio()>=.8 for n in names)
+        return " " if ours else m[0]
+    return re.sub(r"\[([^\]]*)\]",tag,text or "")
+def technical(text,company=""):
     """The employer's own name ('메가존클라우드') is not evidence of technical work."""
-    text=CLOUD_COMPANY.sub(" ",text)
+    text=CLOUD_COMPANY.sub(" ",without_employer_tag(text,company))
     return bool(TECH.search(text) or IT_WORK.search(text))
 def now(): return dt.datetime.now(KST)
 def stamp(): return now().strftime("%Y-%m-%d %H:%M:%S")
@@ -199,11 +210,34 @@ def screen(title):
     # Technical titles without junior evidence are kept for human review, not bulk written.
     return bool((TECH.search(title) and JUNIOR.search(title)) or (GENERAL.search(title) and JUNIOR.search(title)))
 
-def classify(src,url,label,page):
+SENIOR = re.compile(r"시니어|수석|책임급|팀장|파트장|실장|리더|\b(?:senior|sr|staff|principal|lead|leader|head|director|manager)\b",re.I)
+# "경력 5년 이하" and "경력 0~8년" do not refuse a new graduate.
+CAREER_ONLY = re.compile(r"경력(?!\s*(?:무관|0|\d+\s*년?\s*(?:이하|미만)))")
+ENTRY_LINE = re.compile(r"^\W*신입\W*$|신입\s*(?:정규직|지원|환영|채용|사원\s*(?:모집|채용))",re.I)
+NEWCOMER_TASK = re.compile(r"신입\s*(?:사원|직원|입사자|개발자|구성원)?\s*(?:교육|온보딩|멘토|입사자)")
+def worth_reading(title,company,label=""):
+    """A technical title that does not say whether new graduates may apply, e.g. 'ML Backend Engineer'."""
+    text=without_employer_tag(title,company)
+    if screen(title) or SENIOR.search(text) or CAREER_ONLY.search(label or text): return False
+    if FRONT.search(text) and not re.search("full.?stack|풀스택|백엔드|backend",text,re.I): return False
+    return technical(title,company) and not business_only(text) and bool(job_fit.judge(text,company)[0])
+def open_to_new(text,career=""):
+    """True only when the listing's career field or the posting itself says new graduates may apply."""
+    if career in {"신입","경력무관","신입·경력","인턴"}: return True
+    return any((eligibility.OPEN_TO_NEW.search(x) or ENTRY_LINE.search(x)) and not NEWCOMER_TASK.search(x)
+               for x in eligibility.segments(text))
+def fitness(title,company,label="",body=""):
+    """상 or 중 by the rule the other collectors use; 하 is non-technical work, never stored."""
+    if not technical(title+" "+label,company): return "하"
+    # That rule only grades here. What core stores is still decided by technical() and business_only().
+    return job_fit.judge(without_employer_tag(title,company),company,body)[0] or "중"
+
+def classify(src,url,label,page,screened=False):
+    """screened: the caller already found in the posting that new graduates may apply, or will decide."""
     body=norm(" ".join(page.body))
     job=next(structured(page.jsonld),{})
     title=norm(job.get("title") or next((x for x in page.h1 if x),label))
-    if not title or CLOSED.search(body) or not screen(title+" "+label): return None
+    if not title or CLOSED.search(body) or not (screened or screen(title+" "+label)): return None
     # Explicit shared portal affiliation checks, conservative.
     identity=title+" "+label+" "+body[:2500]
     for company, pattern in {"네이버":r"\[?NAVER\]?(?!\s*CLOUD|\s*LABS|\s*WEBTOON)|\[네이버\]","네이버클라우드":r"NAVER\s*CLOUD|네이버클라우드","NHN Cloud":r"NHN\s*Cloud","KT Cloud":r"kt\s*cloud","삼성SDS":r"삼성SDS","LG CNS":r"LG\s*CNS","메가존클라우드":r"메가존클라우드"}.items():
@@ -214,7 +248,6 @@ def classify(src,url,label,page):
     if re.search(r"(?:석사|박사)\s*(?:필수|이상)",label): return None
     if re.search(r"경력\s*\d+\s*년\s*이상",label) and not JUNIOR.search(title): return None
     # No unsupported assumptions about location, deadline or actual apply button.
-    tech=technical(title+" "+label)
     declared_kind=eligibility.employment_kind(job.get("employmentType"),title,label,job.get("description"))
     kind="인턴" if re.search(r"인턴|\bintern",title+" "+label,re.I) or declared_kind=="인턴" else "계약직" if "계약직" in title+" "+label or declared_kind=="계약직" else "정규직" if "정규직" in label or declared_kind=="정규직" else "고용형태 미확인"
     roll="수시" if re.search(r"상시 모집|상시채용|채용\s*시\s*(?:까지|마감)|채용시까지",label+" "+body[:1200]) else None
@@ -224,7 +257,6 @@ def classify(src,url,label,page):
     if deadline=="미공개":
         m=re.search(r"(?:20\d{2}[.년/-]\s*)?\d{1,2}[.월/-]\s*\d{1,2}(?:일)?(?:\s*\([월화수목금토일]\))?(?:\s*(?:오후|오전)?\s*\d{1,2}(?:시\s*\d{1,2}분|:\d{2}))?\s*마감",body)
         if m: note+="; 원문: "+m.group(0)
-    aff="중" if tech else "하"
     uid=src["company"]+"-"+hashlib.sha256(canonical(url).encode()).hexdigest()[:16]
     identifier=job.get("identifier",{})
     number=str(identifier.get("value","")) if isinstance(identifier,dict) else str(identifier or "")
@@ -249,6 +281,7 @@ def classify(src,url,label,page):
         if all(isinstance(c,str) and c.upper() not in {"KR","KOR","KOREA","SOUTH KOREA","REPUBLIC OF KOREA","대한민국","한국"} for c in countries): return None
     # exact short source excerpt for later JD review; avoid boilerplate guesses.
     jd=norm(re.sub("<[^>]+>"," ",str(job.get("description") or ""))) or body[:650]
+    aff=fitness(title,src["company"],label,jd)
     status="미확인"
     return [uid,src["company"],number,title,url,now().date().isoformat(),str(posting),stamp(),deadline,status,kind,"목록/직무명 기반 후보; 신입 허용·졸업·상세 자격 검토", "; ".join(locs) or "미확인",jd[:1000],aff,"미확인","우대 문구 확인" if re.search(r"장애인.{0,25}우대",body) else "미확인","공식 상세 본문 확인; 잠정 적합도; 실제 접수/지역/자격 미확인; "+note,"Python 수집 후보; "+src["url"]+" | "+url]
 
@@ -392,7 +425,7 @@ def cafe24_board(src,sheet):
     try: listings=fetch(src["url"],parser=Cafe24Board).openings
     except Exception as exc: errors.append("HTTP "+db_error(exc))
     for title,body in listings:
-        if not technical(title) or business_only(title): continue
+        if not technical(title,src["company"]) or business_only(title): continue
         if not screen(title+" "+body[:900]): continue
         why="공식 목록 내 공고: 개별 상세 URL·자격 확인 필요"
         review.append({"url":src["url"],"label":title,"reason":why})
@@ -453,7 +486,7 @@ def collect(src, args, sheet):
     if src.get("inline")=="cafe24":
         return cafe24_board(src,sheet)
     errors=[]; found=0; details=0; saved=0; candidates=[]; review=[]; store_error=False
-    jobs=None; complete=False; unread=0; nontech=0
+    jobs=None; complete=False; unread=0; nontech=0; held=0
     # One outcome per provisional candidate. Eligibility holds are outside this denominator.
     outcomes=[]; counts=dict(duplicate=0,review=0,unchecked=0,uncertain=0)
     if src["company"] in API_SOURCES:
@@ -473,9 +506,9 @@ def collect(src, args, sheet):
         items=[(url,norm(j["title"]+" "+j["_career"])) for url,j in jobs.items() if j["_entry"] is not False and j["jobStatus"]!="closed"]
     total=len(items) if jobs is None else len(jobs)
     for url,title in items:
-        if not screen(title):
-            if TECH.search(title): review.append({"url":url,"label":title,"reason":"신입·고용형태 판단 보류"})
-            continue
+        # The title alone rarely says whether new graduates may apply; then the posting decides.
+        second=not screen(title)
+        if second and not worth_reading(jobs[url]["title"] if jobs is not None else title,src["company"],"" if jobs is not None else title): continue
         try:
             if jobs is not None:
                 page,read=listed_page(src,jobs[url],args.browser)
@@ -488,11 +521,15 @@ def collect(src, args, sheet):
                     read=bool(job_text(page,next((h for h in page.h1 if h),title)))
                 # Older boards without a verifiable total stay partial even in a lightweight preview.
                 if not args.browser and not complete and page.h1: read=True
+            if second and not read:
+                held+=1
+                review.append({"label":title,"url":url,"reason":"신입 여부 판단 보류: 상세 본문 미확인"})
+                continue
             if jobs is None and not read:
                 unread+=1
                 review.append({"label":title,"url":url,"reason":"공식 상세 본문 미확인"})
                 continue
-            details+=1; row=classify(src,url,title,page)
+            details+=1; row=classify(src,url,title,page,screened=second)
             job=next(structured(page.jsonld),{}) if row else {}
             text=job.get("description") or "\n".join(page.body)
             # English years of experience only from the posting itself, not from a whole page.
@@ -500,6 +537,14 @@ def collect(src, args, sheet):
             if row and (row[14]=="하" or business_only(row[3])):
                 # Policy: non-technical work is counted, never stored, assistant and contract jobs included.
                 nontech+=1; limit,why="제외","비기술 직무"
+            if second and row and limit!="제외":
+                posted=job.get("description") or job_text(page,row[3])
+                kind,cause=eligibility.check(row[3],posted)
+                if kind: limit,why=kind,cause
+                if limit!="제외" and not open_to_new(posted,jobs[url]["_career"] if jobs is not None else ""):
+                    # Counted for every such posting; only the target roles are worth a review line each.
+                    held+=1
+                    limit,why=("검토" if row[14]=="상" else "보류"),"신입 지원 가능 여부 미기재"
             if row and not read and limit!="제외":
                 unread+=1
                 if not limit: limit,why="검토","상세 본문 미확인"
@@ -545,12 +590,13 @@ def collect(src, args, sheet):
     else: scope=f"공개 목록 API {total}건"+("(IT 직군)" if src["company"] in IT_ONLY else "")+("; 전 건 수신" if complete else "; 일부 페이지 누락")+(f"; 상세 본문 미확인 {unread}건" if unread else "")
     parts=[scope,f"잠정 후보 {found}건"]
     if nontech: parts.append(f"비기술 제외 {nontech}건")
+    if held: parts.append(f"신입 여부 판단 보류 {held}건")
     if errors: parts.append(" | ".join(errors[:5]))
     reason="; ".join(parts)
     if found:
         reason+=("; 기존 중복 {duplicate}건; 동일성 검토 {review}건; "
                  "DB 미대조 {unchecked}건; 저장 판단·결과 미확인 {uncertain}건").format(**counts)
-    result={"outcomes":outcomes,"outcome_counts":counts,"company":src["company"],"status":status,"detail_links":total,"found":found,"details":details,"nontech":nontech,"saved":saved,"reason":reason,"store_error":store_error,"candidates":candidates,"review":review}
+    result={"outcomes":outcomes,"outcome_counts":counts,"company":src["company"],"status":status,"detail_links":total,"found":found,"details":details,"nontech":nontech,"held":held,"saved":saved,"reason":reason,"store_error":store_error,"candidates":candidates,"review":review}
     return finish_company(result,sheet,found if total or complete else "미확인")
 
 def finish_company(result,sheet,found):
