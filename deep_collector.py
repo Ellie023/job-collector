@@ -408,7 +408,8 @@ def detail_fields(src,url,label,args):
         if not args.browser: raise
         h=browser_page(url)
     j=next(structured(h.jsonld),{})
-    if args.browser and not j and len(norm(" ".join(h.body)))<350:
+    if args.browser and not j and (len(norm(" ".join(h.body)))<350 or not has_body(" ".join(h.body),card(src,label)[0])):
+        # A long menu is not a posting: read the page once more after its script has run.
         h=browser_page(url); j=next(structured(h.jsonld),{})
     name,whole,card_end,_=card(src,label)
     title=norm(str(j.get("title") or (name if src.get("card_title") else next((v for v in h.h1 if v and not POSTING.fullmatch(v)),label))))

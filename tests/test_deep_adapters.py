@@ -151,6 +151,16 @@ class ListingTests(unittest.TestCase):
         self.assertEqual(Fake.saved, []); self.assertEqual(r["candidates"], []); self.assertEqual(r["status"], "부분 확인")
         self.assertEqual([x[0] for x in Fake.held], ["수신업무 서버 개발자 신입"]); self.assertIn("본문 미확인", Fake.held[0][1])
 
+    def test_menu_only_page_is_rendered_before_giving_up(self):
+        s = src("애플코리아"); url = "https://jobs.apple.com/ko-kr/details/1"
+        menu = d.ListingHTML(url); menu.feed("<h1>Test Engineer</h1>" + "Apple 스토어 Mac iPad iPhone Watch " * 30)
+        full = d.ListingHTML(url); full.feed("<h1>Test Engineer</h1>" + "최소 자격 요건 Linux server experience " * 10)
+        with patch.object(d, "get_page", return_value=menu), patch.object(d, "browser_page", return_value=full) as rendered:
+            _, f = d.detail_fields(s, url, "Test Engineer", args(browser=True))
+            self.assertIn("server experience", f["text"]); self.assertEqual(rendered.call_count, 1)
+            rendered.return_value = menu
+            with self.assertRaises(d.EmptyBody): d.detail_fields(s, url, "Test Engineer", args(browser=True))
+
     def test_card_title_deadline_and_closed(self):
         s = {k: v for k, v in src("카카오뱅크").items() if k != "api"}
         self.assertEqual(d.card(s, "백엔드 엔지니어 (채용연계형 인턴)\nD-12\nInfra\n~ 2027.01.04 (23:59)")[0::2], ("백엔드 엔지니어 (채용연계형 인턴)", "2027-01-04T23:59"))
