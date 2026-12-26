@@ -59,6 +59,7 @@ def deadline_serial(value):
         s=str(value)
         d=dt.datetime.fromisoformat(s.replace("Z","+00:00"))
         d=d.astimezone(KST).replace(tzinfo=None) if d.tzinfo else d
+        d=d.replace(second=0,microsecond=0) # Sheets rounds 23:59:59.999 up to 00:00 of the next day.
         return (d-dt.datetime(1899,12,30)).total_seconds()/86400, "마감 시각 미공개" if len(s)==10 else "마감 시각 표기 확인"
     except ValueError: return "미공개", "원문 마감 파싱 실패"
 

@@ -237,7 +237,9 @@ def parse_deadline(raw):
         if value.tzinfo is None:
             return None  # Never treat unknown timezone as KST.
         kst = value.astimezone(KST)
-        return (kst.replace(tzinfo=None)-EPOCH).total_seconds()/86400, kst, "시간대 확인"
+        # Sheets rounds 23:59:59.999 up to the next day; closing still compares the exact instant.
+        shown = kst.replace(tzinfo=None, second=0, microsecond=0)
+        return (shown-EPOCH).total_seconds()/86400, kst, "시간대 확인"
     except (ValueError, OverflowError):
         return None
 
