@@ -10,10 +10,10 @@
  {"company":"토스","url":"https://www.toss.family/career/jobs","detail":"/(?:career/job-detail|career/jobs|job-detail)/[^/?#]+","scope":"토스 및 계열, 한국"},
  {"company":"NHN Cloud","url":"https://careers.nhn.com/recruits","detail":"/recruits/[0-9]+","scope":"NHN Cloud"},
  {"company":"KT Cloud","url":"https://career.ktcloud.com/recruit.html","detail":"/careers/[0-9]+","hosts":["recruit.kt.com","m.recruit.kt.com"],"scope":"kt cloud"},
- {"company":"삼성SDS","url":"https://www.samsungcareers.com/subsid/detail/C60","detail":"/(?:hr|recruit|job|jobs)/[^/?#]+","scope":"삼성SDS"},
+ {"company":"삼성SDS","url":"https://www.samsungcareers.com/subsid/detail/C60","detail":"/(?:hr/\\?no=[0-9]+(?:[&#]|$)|(?:hr|recruit|job|jobs)/[A-Za-z0-9_-]+)","scope":"삼성SDS"},
  {"company":"LG CNS","url":"https://www.lgcns.com/kr/careers/apply","detail":"/apply/detail\\?[^#]*id=","hosts":["careers.lg.com"],"scope":"LG CNS"},
  {"company":"베스핀글로벌","url":"https://bespinglobalrecruit.ninehire.site/career","detail":"/job_posting/[A-Za-z0-9]+","scope":"베스핀글로벌"},
- {"company":"가비아","url":"https://careers.gabia.com/","detail":"/recruit/view/[^/?#]+","scope":"가비아"},
- {"company":"카페24","url":"https://eckorea24.cafe24.com/newsroom/team/","detail":"/(?:recruit|jobs|job_posting|career)/[^/?#]+","scope":"채용 사이트 연결 검토 필요"},
+ {"company":"가비아","url":"https://careers.gabia.com/recruit/jobs","detail":"/recruit/view/(?:[A-Za-z0-9_-]+|\\?seq=[A-Za-z0-9%+_=-]+)(?:[&#]|$)","scope":"가비아"},
+ {"company":"카페24","url":"https://www.cafe24corp.com/recruit/jobs","inline":"cafe24","detail":"(?!)","scope":"카페24 공식 목록 내 본문, 개별 URL이 없어 검토만"},
  {"company":"스마일샤크","url":"https://smileshark.recruiter.co.kr/career/job","detail":"/career/jobs/[0-9]+","scope":"스마일샤크"}
 ]
