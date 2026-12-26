@@ -11,23 +11,18 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: |
-          pip install -q 'playwright>=1.50,<2' && playwright install --with-deps chromium >/dev/null
           cat > /tmp/p.py <<'P'
-          from playwright.sync_api import sync_playwright
-          with sync_playwright() as p:
-              b=p.chromium.launch(); pg=b.new_page(locale="ko-KR")
-              def seen(r):
-                  if r.request.resource_type in("xhr","fetch"):
-                      t=""
-                      try: t=r.text()
-                      except Exception: pass
-                      print("PROBE",r.request.method,r.status,r.url,(r.request.post_data or "")[:200],len(t),t[:900].replace("\n"," "))
-              pg.on("response",seen)
-              for u in ("https://recruit.kakaobank.com/jobs/275188","https://recruit.kakaobank.com/jobs"):
-                  print("PROBE ==",u)
-                  pg.goto(u,wait_until="domcontentloaded",timeout=30000); pg.wait_for_timeout(9000)
-                  print("PROBE body",len(pg.inner_text("body")),pg.inner_text("body")[:2500].replace("\n"," / "))
-                  print("PROBE frames",[f.url for f in pg.frames])
-              b.close()
+          import json,re,html,urllib.request as q
+          B="https://recruit.kakaobank.com/api/notices/"
+          def go(u,d=None):
+              r=q.Request(u,data=json.dumps(d).encode() if d else None,headers={"Content-Type":"application/json","User-Agent":"Mozilla/5.0","Accept":"application/json"})
+              return json.load(q.urlopen(r,timeout=20))
+          for b in ({"pageNumber":1,"pageSize":20,"receiptFilterType":"ONGOING"},{"pageNumber":1,"pageSize":100}):
+              d=go(B+"search",b); print("PROBE",b,d["paging"],len(d["list"]))
+          d=go(B+"search",{"pageNumber":1,"pageSize":20,"receiptFilterType":"ONGOING"})["list"]+go(B+"search",{"pageNumber":2,"pageSize":20,"receiptFilterType":"ONGOING"})["list"]
+          for x in d: print("PROBE",x["recruitNoticeSn"],x["recruitNoticeName"],x["recruitTypeName"],x["recruitClassName"],x["receiveEndDatetime"])
+          for n in (275700,275006,275188,275190,274022,273846,238703,243233,275565,276108,275234,263314,267596):
+              j=go(B+str(n)); t=re.sub(r"\s+"," ",html.unescape(re.sub("<[^>]+>"," ",re.sub("(?s)<style.*?</style>","",j["contents"]))))
+              print("PROBE ##",n,j["recruitNoticeName"],{k:v for k,v in j.items() if k!="contents" and not isinstance(v,(list,dict))}); print("PROBE",t[:4200])
           P
-          python /tmp/p.py
+          python3 /tmp/p.py
