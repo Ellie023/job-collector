@@ -21,7 +21,7 @@ python -m unittest training.test_collector training.test_periods training.test_a
 python -m training.collector --source spta --report reports/spta.json
 python -m training.collector --group experience --browser --report reports/experience.json
 ```
-Browser flag requires Playwright and Chromium. Reports are not committed. Add `--strict` to fail on any unverified official seed URL.
+Browser flag requires Playwright and Chromium. JSON reports are not committed. After each full run on main, `training.publish` combines the four summaries into `latest.md` and replaces the single commit on the `training-report` branch, so it can be read without downloading artifacts. Missing or unfinished groups are named in the file. Add `--strict` to fail on any unverified official seed URL.
 
 ## Second pilot: source recovery and diagnostic detail
 
