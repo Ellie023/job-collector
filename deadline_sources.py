@@ -250,6 +250,65 @@ def saramin(get, company, today=None):
     return list(jobs.values()), complete
 
 
+CAREER = {"newcomer": "신입", "irrelevant": "경력무관", "experienced": "경력"}
+NINEHIRE_KIND = {"full_time": "정규직", "contractor": "계약직", "intern": "인턴", "part_time": "파트타임", "freelancer": "프리랜서"}
+
+def ninehire(base, company_id, own=None):
+    """Career sites built on ninehire (메가존클라우드, 베스핀글로벌), all pages.
+
+    own keeps one employer of a site that also lists its affiliates."""
+    def adapter(get, company):
+        def load(page):
+            data = get(f"{base}/_backend/identity-access/homepage/recruitments?" + urlencode({"companyId": company_id, "page": page, "countPerPage": 10, "order": "created_at_desc"}))
+            return [(str(x["addressKey"]), x) for x in items(data, "results")], int(data["count"])
+        records, complete = paged(load, start=1)
+        out = []
+        for x in records:
+            if own and not re.search(own, str((x.get("affiliation") or {}).get("title") or "")):
+                continue
+            career = x.get("career") or {}
+            years = career.get("range") or {}
+            # "경력 0~8년" does not say prior experience is required, so it is left for review.
+            required = career.get("type") == "experienced" and bool(years.get("over"))
+            places = [str(p.get("addressName") or p.get("placeName") or "") for p in x.get("jobLocations") or []]
+            is_open = x.get("status") == "in_progress" and x.get("jobPostingIsActive") is not False and (x.get("reception") or {}).get("canSubmit") is not False
+            out.append(posting(x["addressKey"], x.get("externalTitle") or x.get("title"), f"{base}/job_posting/{x['addressKey']}", company, x.get("endAt"),
+                status="open" if is_open else "closed", kind=", ".join(NINEHIRE_KIND.get(k, k) for k in x.get("employmentType") or []),
+                text=CAREER.get(career.get("type"), ""), place="; ".join(places), korea=not places or any("대한민국" in p or KOREA.search(p) for p in places),
+                posted=str(x.get("createdAt") or "")[:10], entry=False if required else None, career=CAREER.get(career.get("type"), "")))
+        return out, complete
+    return adapter
+
+
+RECRUITER_CAREER = {"NEW_CAREER": "신입·경력", "NEW": "신입", "INTERNSHIP": "인턴", "CAREER": "경력"}
+RECRUITER_API = "https://api-recruiter.recruiter.co.kr/position/"
+
+def recruiter(site):
+    """Career sites on recruiter.co.kr (스마일샤크). The prefix header names the site, as its own page does."""
+    def adapter(get, company):
+        headers = {"prefix": site}
+        def load(page):
+            data = get(RECRUITER_API + "v1/jobflex", headers=headers, body={"pageableRq": {"page": page, "size": 50, "sort": ["CREATED_DATE_TIME"]},
+                "filter": {"keyword": "", **{k: [] for k in ("tagSnList", "jobGroupSnList", "careerTypeList", "regionSnList", "submissionStatusList", "openStatusList", "resumeLanguageTypeList")}}})
+            return [(str(x["positionSn"]), x) for x in items(data, "list")], int(data["pagination"]["totalCount"])
+        records, complete = paged(load, start=1)
+        out = []
+        for x in records:
+            number, career = str(x["positionSn"]), RECRUITER_CAREER.get(x.get("careerType"), "")
+            is_open = x.get("submissionStatus") == "IN_SUBMISSION" and x.get("openStatus") == "OPEN"
+            text = ""
+            if is_open and career != "경력":
+                try:
+                    text = plain(get(RECRUITER_API + "v2/jobflex/" + number, headers=headers).get("jobDescription"))
+                except Exception:
+                    text = ""  # The collector then reports the posting text as unread.
+            out.append(posting(number, x.get("title"), f"https://{site}/career/jobs/{number}", company, kst_iso(x.get("endDateTime")),
+                status="open" if is_open else "closed", text=career, posted=str(x.get("startDateTime") or "")[:10],
+                entry=False if career == "경력" else None, career=career, body=text))
+        return out, complete
+    return adapter
+
+
 GH = "https://boards-api.greenhouse.io/v1/boards/"
 # name: (adapter, API hosts, extra public posting hosts, aliases)
 LISTINGS = {
@@ -261,6 +320,10 @@ LISTINGS = {
     "토스": (greenhouse("https://api-public.toss.im/api/v3/ipd-eggnog/career/jobs", "success"), {"api-public.toss.im"}, {"toss.im", "www.toss.family"}, ["비바리퍼블리카", "Toss"]),
     "당근": (greenhouse(GH + "daangn/jobs"), {"boards-api.greenhouse.io"}, {"about.daangn.com", "careers.daangn.com", "team.daangn.com"}, ["당근마켓"]),
     "쿠팡": (greenhouse(GH + "coupang/jobs"), {"boards-api.greenhouse.io"}, {"www.coupang.jobs"}, ["Coupang"]),
+    # The site also lists affiliates; sources.json covers 메가존클라우드 itself.
+    "메가존클라우드": (ninehire("https://career.megazone.com", "f3b6f7b0-94a2-11ec-990c-a70e6ab23542", r"^메가존클라우드"), {"career.megazone.com"}, set(), ["MegazoneCloud", "Megazone Cloud"]),
+    "베스핀글로벌": (ninehire("https://bespinglobalrecruit.ninehire.site", "88c2a790-ac89-11ef-a560-bf5ce29a44e4"), {"bespinglobalrecruit.ninehire.site"}, set(), ["Bespin Global"]),
+    "스마일샤크": (recruiter("smileshark.recruiter.co.kr"), {"api-recruiter.recruiter.co.kr"}, {"smileshark.recruiter.co.kr"}, ["SmileShark"]),
     "사람인": (saramin, {"oapi.saramin.co.kr"}, {"www.saramin.co.kr", "m.saramin.co.kr"}, []),
     "점핏": (jumpit, {"jumpit-api.saramin.co.kr"}, {"jumpit.saramin.co.kr"}, []),
 }

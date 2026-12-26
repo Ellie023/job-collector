@@ -116,11 +116,13 @@ def fetch(url, timeout=15):
         h=HTML(); h.feed(r.read(7_000_000).decode(r.headers.get_content_charset() or "utf-8",errors="replace")); return h
 
 # 당근 stays on its HTML list: that works, and the API's other host would hide existing DB rows from the duplicate check.
-API_SOURCES={"네이버","네이버클라우드","카카오","라인플러스","쿠팡","우아한형제들","토스"}
+API_SOURCES={"네이버","네이버클라우드","카카오","라인플러스","쿠팡","우아한형제들","토스","메가존클라우드","베스핀글로벌","스마일샤크"}
 IT_ONLY={"카카오","우아한형제들"} # Their listing query already asks for technology roles only.
 
-def fetch_json(url, hosts, timeout=20):
-    req=urllib.request.Request(url,headers={"User-Agent":"CareerMonitor/1.0 (public job links; low frequency)","Accept":"application/json"})
+def fetch_json(url, hosts, timeout=20, headers=None, body=None):
+    """GET, or a read-only POST search when body is given."""
+    data=json.dumps(body).encode() if body is not None else None
+    req=urllib.request.Request(url,data=data,headers={"User-Agent":"CareerMonitor/1.0 (public job links; low frequency)","Accept":"application/json",**({"Content-Type":"application/json"} if data else {}),**(headers or {})})
     with urllib.request.urlopen(req,timeout=timeout) as r:
         if urllib.parse.urlsplit(r.geturl()).hostname not in hosts: raise ListingError("허용되지 않은 최종 주소")
         data=r.read(30_000_001)
@@ -130,7 +132,7 @@ def fetch_json(url, hosts, timeout=20):
 def load_listing(company):
     """(jobs, complete, error) from the employer's own public JSON listing."""
     adapter,hosts,_,_=LISTINGS[company]
-    try: return (*adapter(lambda url: fetch_json(url,hosts),company),"")
+    try: return (*adapter(lambda url,**kw: fetch_json(url,hosts,**kw),company),"")
     except ListingError as e: return [],False,"목록 API "+str(e)
     except urllib.error.HTTPError as e: return [],False,f"목록 API HTTP {e.code}"
     except Exception as e: return [],False,"목록 API "+type(e).__name__
