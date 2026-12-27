@@ -8,7 +8,7 @@
 | --- | --- | --- | --- |
 | 00:34 | [핵심 기업](.github/workflows/collect.yml) | [공식 채용 출처 26곳](sources.json) | `ENABLE_WRITES` |
 | 01:04 | [플랫폼·공공 IT](.github/workflows/platform-collect.yml) | 채용 플랫폼·공공기관의 일반 및 장애인 IT 공고 | `PLATFORM_ENABLE_WRITES` |
-| 02:14 | [교육·일경험](.github/workflows/training-collection.yml) | 부트캠프·반도체 교육·일경험·CJ Careers | [보고서만 생성](https://github.com/Ellie023/job-collector/blob/training-report/latest.md) |
+| 02:14 | [교육·일경험](.github/workflows/training-collection.yml) | 부트캠프·반도체 교육·일경험 | [보고서만 생성](https://github.com/Ellie023/job-collector/blob/training-report/latest.md) |
 | 03:34 | [요일별 심층 탐색](.github/workflows/deep-collect.yml) | 평일은 분야별 탐색, 주말은 이번 주 미확인 출처 재탐색 | `ENABLE_DEEP_WRITES` |
 | 04:34 | [마감 재점검](.github/workflows/deadline-recheck.yml) | 모레까지 마감 예정인 기존 공고 | `ENABLE_DEADLINE_RECHECK` |
 
