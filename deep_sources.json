@@ -335,6 +335,28 @@
   },
   {
     "day": 2,
+    "group": "국내 대기업 IT 계열사",
+    "company": "삼성전자",
+    "url": "https://www.samsungcareers.com/hr/",
+    "detail": "/hr/\\?no=[0-9]+",
+    "large": true,
+    "api": {
+      "type": "samsung"
+    }
+  },
+  {
+    "day": 2,
+    "group": "국내 대기업 IT 계열사",
+    "company": "삼성전기",
+    "url": "https://www.samsungcareers.com/hr/",
+    "detail": "/hr/\\?no=[0-9]+",
+    "large": true,
+    "api": {
+      "type": "samsung"
+    }
+  },
+  {
+    "day": 2,
     "group": "게임 기업",
     "company": "넥슨",
     "url": "https://careers.nexon.com/recruit",

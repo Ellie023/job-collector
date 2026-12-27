@@ -447,7 +447,7 @@ def collect_source(src,args,sheet=None):
             continue
         if info is not None and info.get("_review"):
             # Unreadable posting: a person has to open it, so it is never stored as a candidate.
-            if re.search(r"경력", label) and not JUNIOR.search(label):
+            if info.get("_experienced") or (re.search(r"경력",label) and not JUNIOR.search(label)):
                 review.append({"url":url,"title":label,"reason":"경력 채용 구분"}); continue
             review.append({"url":url,"title":label,"reason":info["_review"]})
             if sheet:
