@@ -39,6 +39,8 @@ def sources():
       make("한국장애인고용공단","kead",[query(KEAD,bbsCode="jobinfo",bbsNm="채용정보",bbsCnId="",registDeptCode="",adt2Code="",adt3Code="",adt1Code="",searchKeyword=w,pageIndex=p,recordCountPerPage=10) for p in (1,2) for w in TECH_WORDS],r"bbsView.do\?[^#]*bbsCnId=\d+",["www.kead.or.kr"],disability=True,official=True),
     ]
     core=json.loads((Path(__file__).parent/"sources.json").read_text())
+    # Generic link matching cannot verify the subsidiary on a shared group site.
+    core=[s for s in core if not s.get("shared")]
     for item in core:
         from urllib.parse import urlsplit
         item["hosts"]=[urlsplit(item["url"]).hostname,*item.get("hosts",[])]

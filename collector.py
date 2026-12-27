@@ -20,6 +20,7 @@ import job_fit
 import job_identity
 import samsung_board
 import sheets_quota
+import daily_boards
 from deadline_sources import LISTINGS, ListingError
 
 ROOT = Path(__file__).parent
@@ -186,6 +187,13 @@ def listed_page(src,job,browser,second=False):
     """(detail page carrying the listing's facts, whether the posting text itself was read).
     second: the title says nothing about new graduates. When the listing's own text already shows
     that the posting will not be saved, its page is not opened: that is most of a large board."""
+    if src.get("daily"):
+        text=daily_boards.description(job,browser,fetch,render)
+        page=HTML()
+        page.body=[job["hiringOrganization"]["name"],job["title"],text]
+        facts={k:v for k,v in job.items() if not k.startswith("_")}
+        page.jsonld=[{**facts,"@type":"JobPosting","description":text}]
+        return page,bool(text)
     listed=job.get("_text") or ""
     enough=second and len(norm(listed))>=100 and (
         eligibility.check(job["title"],listed)[0]=="제외" or not open_to_new(listed,job.get("_career","")))
@@ -357,7 +365,7 @@ class Sheet:
         if len(row)==len(HEAD): format_deadline(self,tab,int(re.search(r"![A-Z]+(\d+)",target).group(1)),row)
         return target
     def record(self,company,status,found,details,reason,saved):
-        cov=self.read(COVER,"A1:H27")
+        cov=[] if company in daily_boards.NAMES else self.read(COVER,"A1:H27")
         for i,r in enumerate(cov,1):
             if r and r[0]==company:
                 # Preserve successful timestamp and unknown consecutive-failure count.
@@ -367,7 +375,9 @@ class Sheet:
                 check=self.read(COVER,f"A{i}:H{i}")[0]
                 if check[0]!=company or check[3]!=status or check[5]!=found: raise RuntimeError("coverage readback mismatch")
                 break
-        else: raise RuntimeError("coverage source row missing")
+        else:
+            # New daily boards have no reserved coverage rows. Never reuse platform or weekday rows.
+            if company not in daily_boards.NAMES: raise RuntimeError("coverage source row missing")
         # A completed record links one source to an Actions attempt, not to overall workflow success.
         result=f"Python 신규 저장·검증 {saved}건"
         run=os.getenv("GITHUB_RUN_ID",""); attempt=os.getenv("GITHUB_RUN_ATTEMPT","")
@@ -521,7 +531,15 @@ def collect(src, args, sheet):
     jobs=None; complete=False; unread=0; nontech=0; held=0
     # One outcome per provisional candidate. Eligibility holds are outside this denominator.
     outcomes=[]; counts=dict(duplicate=0,review=0,unchecked=0,uncertain=0)
-    if src["company"] in API_SOURCES:
+    if src.get("daily"):
+        # On shared boards generic HTML fallback could attribute a different affiliate.
+        try:
+            listed,complete=daily_boards.listing(src,listing_request)
+            jobs={j["url"]:j for j in listed}
+            if len(jobs)!=len(listed): complete=False
+        except Exception as exc:
+            jobs={}; errors.append("공식 목록 "+db_error(exc))
+    elif src["company"] in API_SOURCES:
         listed,complete,problem=load_listing(src["company"])
         if problem: errors.append(problem) # Fall back to the page's own links below.
         else: jobs={j["url"]:j for j in listed}
@@ -537,10 +555,18 @@ def collect(src, args, sheet):
     else:
         items=[(url,norm(j["title"]+" "+j["_career"])) for url,j in jobs.items() if j["_entry"] is not False and j["jobStatus"]!="closed"]
     total=len(items) if jobs is None else len(jobs)
+    started=time.monotonic()
     for url,title in items:
+        if src.get("daily"):
+            if time.monotonic()-started>180:
+                complete=False; errors.append("상세 확인 시간 제한"); break
+            listed=jobs[url]
+            if not daily_boards.technical_role(listed): continue
+            if SENIOR.search(listed["title"]) or (FRONT.search(title) and not re.search("full.?stack|풀스택|백엔드|backend",title,re.I)): continue
         # The title alone rarely says whether new graduates may apply; then the posting decides.
         second=not screen(title)
-        if second and not worth_reading(jobs[url]["title"] if jobs is not None else title,src["company"],"" if jobs is not None else title): continue
+        if second and not src.get("daily"):
+            if not worth_reading(jobs[url]["title"] if jobs is not None else title,src["company"],"" if jobs is not None else title): continue
         try:
             if jobs is not None:
                 page,read=listed_page(src,jobs[url],args.browser,second)
@@ -554,26 +580,33 @@ def collect(src, args, sheet):
                 # Older boards without a verifiable total stay partial even in a lightweight preview.
                 if not args.browser and not complete and page.h1: read=True
             if second and not read:
+                if src.get("daily"): unread+=1
                 held+=1
                 review.append({"label":title,"url":url,"reason":"신입 여부 판단 보류: 상세 본문 미확인"})
                 continue
-            if jobs is None and not read:
+            if (jobs is None or src.get("daily")) and not read:
                 unread+=1
                 review.append({"label":title,"url":url,"reason":"공식 상세 본문 미확인"})
                 continue
-            details+=1; row=classify(src,url,title,page,screened=second)
+            employer=jobs[url]["hiringOrganization"]["name"] if src.get("daily") else src["company"]
+            details+=1; row=classify({**src,"company":employer},url,title,page,screened=second)
             job=next(structured(page.jsonld),{}) if row else {}
             text=job.get("description") or "\n".join(page.body)
             # English years of experience only from the posting itself, not from a whole page.
             limit,why=eligibility.strictest(eligibility.graduation_check(title,text),eligibility.degree_check(title,text),eligibility.experience_check(row[3],job.get("description"))) if row else ("","")
+            if row and src.get("daily"):
+                # For broad titles require evidence of technical work in the posting.
+                row[14]=job_fit.judge(row[3],row[1],text)[0] or "하"
             if row and (row[14]=="하" or business_only(row[3])):
                 # Policy: non-technical work is counted, never stored, assistant and contract jobs included.
                 nontech+=1; limit,why="제외","비기술 직무"
-            if second and row and limit!="제외":
+            if (second or src.get("daily")) and row and limit!="제외":
                 posted=job.get("description") or job_text(page,row[3])
                 kind,cause=eligibility.check(row[3],posted)
                 if kind: limit,why=kind,cause
-                if limit!="제외" and not open_to_new(posted,jobs[url]["_career"] if jobs is not None else ""):
+                career=jobs[url]["_career"] if jobs is not None else ""
+                junior_title=src.get("daily") and JUNIOR.search(row[3])
+                if limit!="제외" and not junior_title and not open_to_new(posted,career):
                     # Counted for every such posting; only the target roles are worth a review line each.
                     held+=1
                     limit,why=("검토","신입 지원 가능 여부 미기재") if row[14]=="상" else ("보류","신입 지원 가능 여부 미기재(건수만)")
@@ -618,6 +651,9 @@ def collect(src, args, sheet):
         scope=f"공식 상세 링크 {total}개; "+("페이지/필터 전체범위 미검증" if total else "목록을 읽지 못함(공고 없음 아님)")
         if expected is not None:
             scope=f"공식 목록 {expected}건; 고유 상세 링크 {total}개; "+("목록 수 일치" if complete else "정적 목록 불일치")
+        if unread: scope+=f"; 상세 본문 미확인 {unread}건"
+    elif src.get("daily"):
+        scope="목록 확인 불가(공고 없음 아님)" if not total and not complete else f"공식 목록 {total}건"+("; 전체 확인" if complete else "; 전체 범위 미검증")
         if unread: scope+=f"; 상세 본문 미확인 {unread}건"
     else: scope=f"공개 목록 API {total}건"+("(IT 직군)" if src["company"] in IT_ONLY else "")+("; 전 건 수신" if complete else "; 일부 페이지 누락")+(f"; 상세 본문 미확인 {unread}건" if unread else "")
     parts=[scope,f"잠정 후보 {found}건"]

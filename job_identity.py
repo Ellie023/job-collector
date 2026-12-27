@@ -18,7 +18,10 @@ ROOT = Path(__file__).parent
 KST = dt.timezone(dt.timedelta(hours=9))
 CORP = re.compile(r"\(\s*[주유재사]\s*\)|㈜|㈔|주식회사|유한회사|\binc\b\.?|\bltd\b\.?", re.I)
 ENDED = {"마감", "마감됨", "접수 종료", "채용 종료", "closed", "expired"}
-CORE_ALIASES = {"naver":"네이버","navercorp":"네이버","navercloud":"네이버클라우드","navercloudcorp":"네이버클라우드",
+CORE_ALIASES = {"신세계아이앤씨":"신세계I&C","신세계아이엔씨":"신세계I&C","케이티디에스":"KT DS",
+ "SK주식회사(AX)":"SK AX","SK inc.(AX)":"SK AX","SK C&C":"SK AX","kakaobank":"카카오뱅크","dunamu":"두나무",
+ "hyundai autoever":"현대오토에버","cj olivenetworks":"CJ올리브네트웍스","lotte innovate":"롯데이노베이트","posco dx":"포스코DX",
+ "naver":"네이버","navercorp":"네이버","navercloud":"네이버클라우드","navercloudcorp":"네이버클라우드",
  "kakao":"카카오","lineplus":"라인플러스","coupang":"쿠팡","woowahan":"우아한형제들","daangn":"당근",
  "viva republica":"토스","비바리퍼블리카":"토스","toss":"토스","nhncloud":"NHN Cloud","ktcloud":"KT Cloud",
  "samsungsds":"삼성SDS","lgcns":"LG CNS","megazonecloud":"메가존클라우드","bespinglobal":"베스핀글로벌",
@@ -65,6 +68,8 @@ def _aliases():
 
 def _parts(company):
     """(outer name, names given in brackets): '에스에이피(SAP)' -> 에스에이피, SAP."""
+    if re.fullmatch(r"SK\s*(?:주식회사|inc\.?)\s*\(AX\)",str(company or "").strip(),re.I):
+        return [_squash("SK AX")]
     text = CORP.sub(" ", str(company or ""))
     inner = [_squash(x) for x in re.findall(r"\(([^)]*)\)", text)]
     outer = _squash(re.sub(r"\([^)]*\)", " ", text)) or _squash(text)

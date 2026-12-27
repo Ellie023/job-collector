@@ -8,8 +8,8 @@ def src(name):
     return next(s for s in SOURCES if s["company"]==name)
 class DeepTests(unittest.TestCase):
     def test_scope(self):
-        self.assertEqual(len({s["group"] for s in SOURCES}),43)
-        self.assertEqual([len({s["group"] for s in d.select_sources(SOURCES,x)}) for x in d.DAYS],[25,3,6,4,5])
+        self.assertEqual(len({s["group"] for s in SOURCES}),42)
+        self.assertEqual([len({s["group"] for s in d.select_sources(SOURCES,x)}) for x in d.DAYS],[25,3,5,4,5])
         self.assertFalse(any(d.excluded_core(s["company"]) for s in SOURCES))
         for x in ("NAVER Cloud","주식회사 비바리퍼블리카","토스페이먼츠"): self.assertTrue(d.excluded_core(x))
         self.assertEqual(d.select_sources(SOURCES,"mon",["몰로코"])[0]["day"],3)

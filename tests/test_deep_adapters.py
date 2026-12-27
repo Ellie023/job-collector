@@ -11,7 +11,14 @@ import deep_adapters as a
 import deep_collector as d
 
 SOURCES = json.loads((d.ROOT/"deep_sources.json").read_text())
-def src(name): return next(s for s in SOURCES if s["company"] == name)
+def src(name):
+    return next(s for s in SOURCES if s["company"] == name)
+
+
+def bank_fixture():
+    # Keep the generic parser tests independent of core employer exclusions.
+    return dict(company="테스트은행",url="https://recruit.kakaobank.com/jobs",detail=r"/jobs/[0-9]+",
+                named=True,card_title=True,api={"type":"kakaobank"},group="테스트은행",day=3)
 def args(**k): return SimpleNamespace(**{"max_details": 100, "max_pages": 3, "browser": False, **k})
 def reader(fn):
     calls = []
@@ -125,7 +132,7 @@ class AdapterTests(unittest.TestCase):
                 self.assertEqual(body["receiptFilterType"], "ONGOING"); p = body["pageNumber"]
                 return {"paging": {"totalElements": 2}, "list": notices[p-1:p]}
             return {"contents": need_years if u.endswith("/1") else intern}
-        read = reader(serve); s = src("카카오뱅크"); items, complete = a.fetch(s, read)
+        read = reader(serve); s = bank_fixture(); items, complete = a.fetch(s, read)
         self.assertTrue(complete); self.assertEqual(items[1][0], "https://recruit.kakaobank.com/jobs/2")
         with patch.object(d, "source_listing", return_value=(items, True, [], True)):
             r = d.collect_source(s, args())
@@ -162,7 +169,7 @@ class AdapterTests(unittest.TestCase):
 
 class ListingTests(unittest.TestCase):
     def test_menu_only_page_is_held_not_graded(self):
-        s = {k: v for k, v in src("카카오뱅크").items() if k != "api"}
+        s = {k: v for k, v in bank_fixture().items() if k != "api"}
         menu = "인재영입 일 진행 중 공고 일하는 방식 복리후생 지원 가이드 내 지원 현황 필터 초기화 직군 사원구분 직무 지원서 작성 About Us 공식 홈페이지 기술 블로그 개인정보처리방침 " * 3
         h = d.ListingHTML(s["url"]); h.final = "x"
         h.feed('<a href="/jobs/1"><b>수신업무 서버 개발자 신입</b><i>D-9</i><i>~ 2099.01.04 (23:59)</i></a>')
@@ -188,7 +195,7 @@ class ListingTests(unittest.TestCase):
             with self.assertRaises(d.EmptyBody): d.detail_fields(s, url, "Test Engineer", args(browser=True))
 
     def test_card_title_deadline_and_closed(self):
-        s = {k: v for k, v in src("카카오뱅크").items() if k != "api"}
+        s = {k: v for k, v in bank_fixture().items() if k != "api"}
         self.assertEqual(d.card(s, "백엔드 엔지니어 (채용연계형 인턴)\nD-12\nInfra\n~ 2027.01.04 (23:59)")[0::2], ("백엔드 엔지니어 (채용연계형 인턴)", "2027-01-04T23:59"))
         self.assertTrue(d.card(s, "DevOps 엔지니어\n마감\nEngineering\n~ 2026.11.25 (23:59)")[3])
         body = "담당업무 서버 운영 우대사항 Linux " * 20
@@ -206,7 +213,7 @@ class ListingTests(unittest.TestCase):
         with patch.object(d, "get_page", return_value=h):
             title, f = d.detail_fields(s, "https://jobs.apple.com/ko-kr/details/1", "Test Engineer", args())
         self.assertIsNotNone(d.row_for(s, "https://jobs.apple.com/ko-kr/details/1", title, **f)[0])
-        self.assertIsNotNone(d.row_for(src("카카오뱅크"), "https://recruit.kakaobank.com/jobs/1", "어플리케이션 보안 담당자 (계약직)", "")[0])
+        self.assertIsNotNone(d.row_for(bank_fixture(), "https://recruit.kakaobank.com/jobs/1", "어플리케이션 보안 담당자 (계약직)", "")[0])
 
     def test_time_limit_is_reported_as_partial(self):
         item = ("https://job-boards.greenhouse.io/moloco/jobs/1", "Software Engineer Intern", dict(text="server development", location="Seoul", company="몰로코"))
@@ -235,7 +242,7 @@ class ListingTests(unittest.TestCase):
 
     def test_wording_never_means_zero(self):
         # KakaoBank shows "no openings" until its script loads the real list.
-        s = {k: v for k, v in src("카카오뱅크").items() if k != "api"}; h = d.ListingHTML(s["url"]); h.final = "x"
+        s = {k: v for k, v in bank_fixture().items() if k != "api"}; h = d.ListingHTML(s["url"]); h.final = "x"
         h.feed('채용 중인 공고가 없습니다.<a href="/jobs/203574">인재풀 등록하기</a>')
         with patch.object(d, "get_page", return_value=h): r = d.collect_source(s, args())
         self.assertEqual(r["status"], "부분 확인")
