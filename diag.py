@@ -12,7 +12,7 @@ args=SimpleNamespace(browser=False,max_pages=2,max_queries=38,max_details=0,deta
 items,errs,att,ok=pc.discover(src,args)
 print("links",len(items),"lists",ok,"/",att,"errors",len(errs),flush=True)
 out=[];n=Counter()
-for url,label in items.items():
+for url,label in dict(items).items():
     if time.monotonic()-start>690: break
     try:
         page,_=pc.fetch_page(url); row,why=pc.classify_detail(src,url,label,page)
