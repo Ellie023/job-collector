@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       source:
-        description: 'Exact source name (blank: all 11)'
+        description: 'Exact source name (blank: all 10)'
         type: string
         default: ''
       write:

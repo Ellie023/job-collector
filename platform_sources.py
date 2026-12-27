@@ -1,7 +1,5 @@
 """Public listing entrypoints. Bounded queries, never claim complete coverage."""
 from urllib.parse import urlencode
-from pathlib import Path
-import json
 TECH_WORDS = ("백엔드","서버","클라우드","인프라","DevOps","SRE","플랫폼","시스템","전산","네트워크","보안","데이터","AI","SW","임베디드","QA","기술지원","IT운영","아키텍처")
 DISABLED_WORDS = ("장애인", "장애인 특별채용", "장애인 제한경쟁")
 def query(url, **p): return url + ("&" if "?" in url else "?") + urlencode(p)
@@ -20,11 +18,12 @@ JK_HOST=["www.jobkorea.co.kr","m.jobkorea.co.kr","jobkorea.co.kr"]
 JAS_HOST=["jasoseol.com","secure.jasoseol.com"]
 WANTED_HOST=["www.wanted.co.kr","recruit.wanted.co.kr"]
 IT_GROUPS="94,160,161,172,173,174,162,175,176,177,178,163,179,180,181,182,164,165,166,167,168,169,170,171"
-# Run last: their sites answer slowly, and sources run one after another.
-SLOW=("한국장애인고용공단","고용24(장애인 IT)")
+# Sources run one after another. The disability employment agency goes first; 고용24 answers slowly, so it goes last.
+FIRST=("한국장애인고용공단",)
+SLOW=("고용24(장애인 IT)",)
 def run_order(names):
-    """Fast sources first. Only the order changes; each source keeps its artifact ID."""
-    return sorted(names,key=lambda n:SLOW.index(n) if n in SLOW else -1)
+    """Only the order changes; each source keeps its artifact ID."""
+    return sorted(names,key=lambda n:-1 if n in FIRST else 1 if n in SLOW else 0)
 def sources():
     base=[
       make("사람인","saramin",[query(SARAMIN,searchword=w+" 신입") for w in TECH_WORDS],r"rec_idx=\d+",SARAMIN_HOST),
@@ -38,12 +37,4 @@ def sources():
       make("사람인(장애인 IT)","saramin",[query(SARAMIN,searchword="장애인 "+w) for w in TECH_WORDS],r"rec_idx=\d+",SARAMIN_HOST,disability=True),
       make("한국장애인고용공단","kead",[query(KEAD,bbsCode="jobinfo",bbsNm="채용정보",bbsCnId="",registDeptCode="",adt2Code="",adt3Code="",adt1Code="",searchKeyword=w,pageIndex=p,recordCountPerPage=10) for p in (1,2) for w in TECH_WORDS],r"bbsView.do\?[^#]*bbsCnId=\d+",["www.kead.or.kr"],disability=True,official=True),
     ]
-    core=json.loads((Path(__file__).parent/"sources.json").read_text())
-    # Generic link matching cannot verify the subsidiary on a shared group site.
-    core=[s for s in core if not s.get("shared")]
-    for item in core:
-        from urllib.parse import urlsplit
-        item["hosts"]=[urlsplit(item["url"]).hostname,*item.get("hosts",[])]
-    base.append(make("기업 공식 페이지(장애인 IT)","company",[x["url"] for x in core],"",list(dict.fromkeys(h for x in core for h in x["hosts"])),disability=True,official=True))
-    base[-1]["companies"]=core
     return base
