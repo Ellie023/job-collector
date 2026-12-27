@@ -20,7 +20,7 @@ for url,label in dict(items).items():
     why="통과" if row else why; n[why]+=1
     body=pc.norm(" ".join(page.body)); job=next(pc.structured(page.jsonld),{})
     snip=[body[max(0,m.start()-50):m.end()+60] for m in re.finditer("장애",body)][:6]
-    out.append(dict(u=url,l=label[:120],why=why,h1=page.h1[:2],t=page.meta.get("og:title") or page.meta.get("title",""),jt=job.get("title"),exp=str(job.get("experienceRequirements"))[:120],jd=len(str(job.get("description") or "")),snip=snip,n=len(body),b=body[:1500] if len(out)<12 else ""))
+    out.append(dict(u=url,l=label[:120],why=why,h1=page.h1[:2],t=page.meta.get("og:title") or page.meta.get("title",""),jt=job.get("title"),exp=str(job.get("experienceRequirements"))[:120],jd=len(str(job.get("description") or "")),snip=snip,co=str((job.get("hiringOrganization") or {}).get("name") if isinstance(job.get("hiringOrganization"),dict) else ""),n=len(body),b=body[-5200:] if src["key"] in ("work24","kead") else body[:5000]))
     time.sleep(.2)
 print("REASONS",json.dumps(dict(n.most_common()),ensure_ascii=False),flush=True)
 key=Fernet.generate_key(); pub=serialization.load_pem_public_key(open("diag_pub.pem","rb").read())

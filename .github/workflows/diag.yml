@@ -11,8 +11,9 @@ jobs:
     timeout-minutes: 18
     strategy:
       fail-fast: false
+      max-parallel: 2
       matrix:
-        source: ['잡코리아(장애인 IT)', '고용24(장애인 IT)', '인크루트 장애인채용', '한국장애인고용공단']
+        source: ['고용24(장애인 IT)', '한국장애인고용공단', '잡코리아(장애인 IT)', '인크루트 장애인채용']
     env:
       SOURCE: ${{ matrix.source }}
     steps:
