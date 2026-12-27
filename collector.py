@@ -129,7 +129,7 @@ def fetch(url, timeout=15, parser=HTML):
         h=parser(); h.feed(r.read(7_000_000).decode(r.headers.get_content_charset() or "utf-8",errors="replace")); return h
 
 # 당근 stays on its HTML list: that works, and the API's other host would hide existing DB rows from the duplicate check.
-API_SOURCES={"네이버","네이버클라우드","카카오","라인플러스","쿠팡","우아한형제들","토스","메가존클라우드","베스핀글로벌","스마일샤크"}
+API_SOURCES={"네이버","네이버클라우드","카카오","라인플러스","쿠팡","우아한형제들","토스","메가존클라우드","베스핀글로벌","스마일샤크","NHN Cloud"}
 IT_ONLY={"카카오","우아한형제들"} # Their listing query already asks for technology roles only.
 
 def fetch_json(url, hosts, timeout=20, headers=None, body=None):
