@@ -445,6 +445,17 @@ def collect_source(src,args,sheet=None):
             stopped=True; errors.append("출처별 시간 한도 도달"); break
         if not TECH.search(label) and not JUNIOR.search(label) and info is None:
             continue
+        if info is not None and info.get("_review"):
+            # Unreadable posting: a person has to open it, so it is never stored as a candidate.
+            if re.search(r"경력", label) and not JUNIOR.search(label):
+                review.append({"url":url,"title":label,"reason":"경력 채용 구분"}); continue
+            review.append({"url":url,"title":label,"reason":info["_review"]})
+            if sheet:
+                row=[""]*19; row[1:5]=[src["company"],info.get("number",""),label,url]; row[18]=src["company"]+" | "+url
+                try: sheet.hold(row,info["_review"])
+                except Exception as exc:
+                    store_error=True; errors.append("DB 쓰기/재조회 불확실 "+db_error(exc)); break
+            continue
         lazy=info is not None and (info.get("_detail") or info.get("_page"))
         if (info is None or lazy) and any(len(r)>4 and r[4] and canonical(str(r[4]))==canonical(url) and key(r[3]) in (key(label),key(card(src,label)[0])) for r in existing):
             duplicates+=1; continue

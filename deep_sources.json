@@ -324,6 +324,17 @@
   },
   {
     "day": 2,
+    "group": "국내 대기업 IT 계열사",
+    "company": "GS네오텍",
+    "url": "https://www.gsneotek.com/job_openings",
+    "detail": "[?&]idx=[0-9]+",
+    "large": true,
+    "api": {
+      "type": "gsneotek"
+    }
+  },
+  {
+    "day": 2,
     "group": "게임 기업",
     "company": "넥슨",
     "url": "https://careers.nexon.com/recruit",
@@ -512,6 +523,22 @@
     "url": "https://www.rocketpunch.com/jobs",
     "detail": "/jobs/[0-9]+",
     "portal": true
+  },
+  {
+    "day": 5,
+    "group": "중소기업·스타트업",
+    "company": "이노그리드",
+    "url": "https://innogridhr.career.greetinghr.com/ko/recruit",
+    "detail": "/ko/o/[0-9]+",
+    "card_title": true
+  },
+  {
+    "day": 5,
+    "group": "중소기업·스타트업",
+    "company": "오케스트로",
+    "url": "https://career.okestro.com/ko/recruit",
+    "detail": "/ko/o/[0-9]+",
+    "card_title": true
   },
   {
     "day": 5,

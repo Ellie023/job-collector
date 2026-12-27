@@ -265,7 +265,27 @@ def kakaobank(src, api, read):
     return list(out.values()), len(out) == total
 
 
-ADAPTERS = {"kakaobank": kakaobank, "ncsoft": ncsoft, "smilegate": smilegate, "hanwha": hanwha, "oracle": oracle, "ashby": ashby, "amazon": amazon, "pcsx": pcsx, "workday": workday, "jumpit": jumpit}
+def gsneotek(src, api, read):
+    """Recruitment board (newest first) whose postings are images, so nothing on them can be graded.
+
+    Old calls stay listed without a status. A call is over once a screening-result notice
+    is posted after it. Whatever is left goes to the review queue, never straight to the DB."""
+    raw, _ = read(src["url"], "text/html", timeout=20)
+    posts = {}
+    for href, label in re.findall(r"""<a\b[^>]*?href=["']([^"']*)["'][^>]*>(.*?)</a>""", raw, re.I | re.S):
+        number = re.search(r"[?&]idx=(\d+)", html.unescape(href)); title = re.sub(r"\s+", " ", text_of(label)).strip()
+        if number and re.search(r"채용|모집|합격자", title) and len(title) > len(posts.get(int(number[1]), "")):
+            posts[int(number[1])] = title
+    if not posts:
+        raise SchemaError("no GS Neotek board posts")
+    results = [i for i, title in posts.items() if re.search(r"합격자|결과\s*발표", title)]
+    calls = {i: t for i, t in posts.items() if i not in results and i > max(results, default=0)}
+    out = [(f"{src['url'].rstrip('/')}/?bmode=view&idx={i}", t, dict(text="", company=src["company"], number=str(i), official=True,
+            _review="공고 본문이 이미지: 모집 직무·신입 여부·마감 직접 확인")) for i, t in sorted(calls.items(), reverse=True)]
+    return out, bool(results)
+
+
+ADAPTERS = {"gsneotek": gsneotek, "kakaobank": kakaobank, "ncsoft": ncsoft, "smilegate": smilegate, "hanwha": hanwha, "oracle": oracle, "ashby": ashby, "amazon": amazon, "pcsx": pcsx, "workday": workday, "jumpit": jumpit}
 
 
 def fetch(src, read):

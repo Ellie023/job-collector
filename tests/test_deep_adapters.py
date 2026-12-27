@@ -6,7 +6,7 @@ import urllib.error
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 import deep_adapters as a
 import deep_collector as d
 
@@ -132,6 +132,32 @@ class AdapterTests(unittest.TestCase):
         self.assertEqual([c[2] for c in r["candidates"]], ["2"]); row = r["candidates"][0]
         self.assertEqual(row[10], "인턴"); self.assertIn("경기도", row[12]); self.assertIn("데이터센터 운영", row[13])
         self.assertEqual(r["review"][0]["reason"], "경력/학위 필수 또는 경력 전용")
+
+    def test_gsneotek_holds_only_calls_newer_than_the_last_result(self):
+        def board(*posts):
+            page = "".join(f'<a href="/job_openings/?q=x&amp;bmode=view&amp;idx={i}&amp;t=board"><span>{t}</span></a><a href="?idx={i}">3</a>' for i, t in posts)
+            return lambda u, *a, **k: (page, u)
+        old = [(20, "2026년 상반기 경력/신입사원 채용 서류전형 합격자 발표"), (10, "2026년 상반기 경력.신입사원 채용")]
+        s = src("GS네오텍")
+        self.assertEqual(a.fetch(s, board(*old)), ([], True))
+        with self.assertRaises(a.SchemaError): a.fetch(s, board())
+        self.assertFalse(a.fetch(s, board(old[1]))[1])  # no result notice: cannot tell what is over
+        sheet = Mock(); sheet.read.return_value = [[]]
+        with patch.object(d, "read_http", board((40, "2027년 IT 경력사원 채용"), (30, "2027년 상반기 경력.신입사원 채용"), *old)):
+            r = d.collect_source(s, args(), sheet)
+        self.assertEqual((r["status"], r["found"], r["saved"], r["candidates"]), ("검색 성공", 0, 0, []))
+        sheet.save.assert_not_called(); sheet.hold.assert_called_once()
+        row = sheet.hold.call_args.args[0]
+        self.assertEqual((len(row), row[1], row[4]), (19, "GS네오텍", "https://www.gsneotek.com/job_openings/?bmode=view&idx=30"))
+
+    def test_greeting_boards(self):
+        for name, base in (("이노그리드", "https://innogridhr.career.greetinghr.com"), ("오케스트로", "https://career.okestro.com")):
+            s = src(name); h = d.ListingHTML(s["url"]); h.final = s["url"]
+            h.feed('<a href="/ko/o/1"><b>클라우드 엔지니어</b><i>경력 무관</i><i>정규직</i></a><a href="/ko/o/2"><b>DevOps 엔지니어</b><i>경력 7년 이상</i></a><a href="/ko/faq">FAQ</a>')
+            page = d.ListingHTML(s["url"]); page.feed("<p>담당업무 클라우드 서버 운영 Kubernetes Linux</p><p>자격요건 네트워크 이해</p>" * 10)
+            with patch.object(d, "get_page", lambda u: h if u == s["url"] else page):
+                r = d.collect_source(s, args())
+            self.assertEqual([(c[1], c[3], c[4]) for c in r["candidates"]], [(name, "클라우드 엔지니어", base + "/ko/o/1")])
 
 
 class ListingTests(unittest.TestCase):
