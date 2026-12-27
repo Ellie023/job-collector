@@ -94,7 +94,7 @@ python collector.py --source 당근 --browser --report report.json
 
 ## 상세 문서
 
-- [플랫폼·공공 및 장애인 채용 수집](PLATFORM.md)
+- [플랫폼·공공 채용 수집](PLATFORM.md)
 - [교육·일경험 수집과 보고서 형식](training/README.md)
 - [요일별 출처와 주말 재탐색](DEEP_DISCOVERY.md)
 - [마감 판정과 기존 행 수정 조건](DEADLINE_RECHECK.md)
