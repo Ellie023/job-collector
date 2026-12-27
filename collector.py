@@ -18,6 +18,7 @@ from zoneinfo import ZoneInfo
 import eligibility
 import job_fit
 import job_identity
+import samsung_board
 import sheets_quota
 from deadline_sources import LISTINGS, ListingError
 
@@ -446,6 +447,30 @@ def cafe24_board(src,sheet):
                 nontech=0,saved=0,reason=reason,store_error=failed,candidates=[],review=review)
     return finish_company(result,sheet,0 if n else "미확인")
 
+def post_form(url,form):
+    req=urllib.request.Request(url,data=form.encode(),headers={"User-Agent":"CareerMonitor/1.0 (public job links; low frequency)","Accept":"text/html","Content-Type":"application/x-www-form-urlencoded"})
+    with urllib.request.urlopen(req,timeout=20) as r: return r.read(7_000_000).decode("utf-8",errors="replace")
+
+def samsung_postings(src,sheet):
+    """Group-wide postings cover many roles, so a person decides; nothing is saved as a candidate."""
+    review=[]; errors=[]; rows=[]; complete=False; failed=False; skipped=0
+    try: rows,complete=samsung_board.openings(post_form,src["company"])
+    except samsung_board.BoardError as exc: errors.append(str(exc))
+    except Exception as exc: errors.append("HTTP "+db_error(exc))
+    for row in rows:
+        if samsung_board.experienced_only(row): skipped+=1; continue
+        review.append({"url":row["url"],"label":row["title"],"reason":"통합 공고: 모집 직무·자격 직접 확인"})
+        if sheet:
+            try: note_posting(sheet,src["company"],row["title"],row["url"],samsung_board.note(row))
+            except Exception as exc:
+                failed=True; errors.append("DB 검토 이력 오류: "+db_error(exc)); break
+    status="접근 실패" if errors and not rows else "검색 성공" if complete and not errors else "부분 확인"
+    reason=f"삼성 채용 목록 {src['company']} {len(rows)}건"+("; 전 건 수신" if complete else "; 일부 누락" if status!="접근 실패" else "")+f"; 검토 대기 대상 {len(review)}건; 경력 전용 {skipped}건"
+    if errors: reason+="; "+" | ".join(errors)
+    result=dict(company=src["company"],status=status,detail_links=len(rows),found=0,details=len(rows),nontech=0,saved=0,
+                reason=reason,store_error=failed,candidates=[],review=review)
+    return finish_company(result,sheet,"미확인" if status=="접근 실패" else 0)
+
 def daangn_total(src,page,items):
     """Only the unfiltered official board can prove coverage. Count distinct role IDs, not tags."""
     if src["company"]!="당근" or src["url"]!="https://careers.daangn.com/jobs/": return None
@@ -490,6 +515,8 @@ def browser_links(src,max_pages):
 def collect(src, args, sheet):
     if src.get("inline")=="cafe24":
         return cafe24_board(src,sheet)
+    if src.get("inline")=="samsung":
+        return samsung_postings(src,sheet)
     errors=[]; found=0; details=0; saved=0; candidates=[]; review=[]; store_error=False
     jobs=None; complete=False; unread=0; nontech=0; held=0
     # One outcome per provisional candidate. Eligibility holds are outside this denominator.

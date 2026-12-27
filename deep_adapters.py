@@ -12,6 +12,8 @@ import json
 import re
 import urllib.parse
 
+import samsung_board
+
 KOREA = re.compile(r"^(?:south korea|korea|republic of korea|korea,? (?:republic of|south)|대한민국|한국)$", re.I)
 KOREA_PART = re.compile(r"\b(?:south korea|republic of korea|korea)\b|대한민국|한국", re.I)
 MAX_BYTES = 40_000_000
@@ -285,7 +287,14 @@ def gsneotek(src, api, read):
     return out, bool(results)
 
 
-ADAPTERS = {"gsneotek": gsneotek, "kakaobank": kakaobank, "ncsoft": ncsoft, "smilegate": smilegate, "hanwha": hanwha, "oracle": oracle, "ashby": ashby, "amazon": amazon, "pcsx": pcsx, "workday": workday, "jumpit": jumpit}
+def samsung(src, api, read):
+    """Group career site; one list for every affiliate. Postings go to the review queue."""
+    rows, complete = samsung_board.openings(lambda url, form: read(url, "text/html", timeout=20, body=form)[0], src["company"])
+    return [(r["url"], r["title"], dict(text="", company=src["company"], number=r["number"], posted=r["posted"], deadline=r["deadline"] or None,
+             official=True, _review=samsung_board.note(r), _experienced=samsung_board.experienced_only(r))) for r in rows], complete
+
+
+ADAPTERS = {"samsung": samsung, "gsneotek": gsneotek, "kakaobank": kakaobank, "ncsoft": ncsoft, "smilegate": smilegate, "hanwha": hanwha, "oracle": oracle, "ashby": ashby, "amazon": amazon, "pcsx": pcsx, "workday": workday, "jumpit": jumpit}
 
 
 def fetch(src, read):
