@@ -6,6 +6,7 @@ from urllib.parse import urlsplit, urljoin, parse_qs, urlencode
 from urllib.request import Request, urlopen
 from urllib.error import HTTPError
 from collector import Parser, HTML, Sheet, HEAD, DB, COVER, HISTORY, TECH, JUNIOR, FRONT, norm, structured, now, stamp, deadline_serial, db_error as core_db_error, browser_links
+import agency_pages
 import eligibility
 import job_fit
 import job_identity
@@ -22,7 +23,7 @@ JUNIOR_EVIDENCE=re.compile(r"신입|인턴|경력\s*(?:무관|제한\s*없음)|�
 TECH_EXTRA=re.compile(r"전산|정보화|정보통신|기술지원|IT\s*(?:운영|지원|헬프데스크|개발)|\bIT\b|SW개발|가상화|스토리지|ERP|M365",re.I)
 STRONG=re.compile(r"백엔드|backend|클라우드|cloud|인프라|서버|server|분산|스토리지|DevOps|SRE|가상화|Docker|Kubernetes|FastAPI|플랫폼 엔지니어",re.I)
 # "장애인 채용 플랫폼 개발" describes a product, not a disability recruitment track.
-DISABILITY=re.compile(r"장애인.{0,18}(?:전용|만\s*채용|제한경쟁|특별\s*채용|신입\s*채용|우대|가산점)|장애인\s*(?:인턴|경력|공개|직원)?\s*채용(?!\s*(?:플랫폼|솔루션|서비스|시스템|사이트|포털))|(?:장애인등록증|등록\s*장애인|장애인\s*증명서).{0,30}(?:우대|가산점|소지|필수)|중[·ㆍ.]?경증\s*장애인",re.I)
+DISABILITY=re.compile(r"장애인\s*병행\s*채용|장애인.{0,18}(?:전용|만\s*채용|제한경쟁|특별\s*채용|신입\s*채용|우대|가산점)|장애인\s*(?:인턴|경력|공개|직원)?\s*채용(?!\s*(?:플랫폼|솔루션|서비스|시스템|사이트|포털))|(?:장애인등록증|등록\s*장애인|장애인\s*증명서).{0,30}(?:우대|가산점|소지|필수)|중[·ㆍ.]?경증\s*장애인",re.I)
 EXCLUSIVE=re.compile(r"장애인.{0,10}(?:전용|만\s*채용|제한경쟁|특별\s*채용|신입\s*채용)|중[·ㆍ.]?경증\s*장애인",re.I)
 NO_TECH=re.compile(r"사무보조|단순\s*(?:업무|입력)|바리스타|미화|영업|물류|디자인|마케팅|생산직")
 REQUIRED_EXP=re.compile(r"(?:경력|실무\s*경험)\s*[:：]?\s*\d+\s*년\s*이상|\d+\s*년\s*이상의?\s*(?:관련|실무|개발)\s*경력|경력직\s*채용",re.I)
@@ -145,7 +146,7 @@ def date_from(text):
         if int(h)==24 and int(minute)==0:return (d+dt.timedelta(days=1)).isoformat()+"T00:00:00"
         return dt.datetime.combine(d,dt.time(int(h),int(minute))).isoformat(timespec="minutes")
     except ValueError:return ""
-def safe_role(title):return norm(re.sub(r"^\[[^\]]*(?:지사|지역본부)\]\s*","",title))
+def safe_role(title):return norm(re.sub(r"^[\[［][^\]］]*(?:지사|지역본부)[\]］]\s*","",title))
 def jobkorea_location(page,addresses):
     """Only JobPosting.jobLocation or the visible RecruitmentItem work-address field."""
     values=[]
@@ -215,6 +216,8 @@ def classify_detail(src,url,label,page):
         kind=pick_text(body,r"고용형태\s*[:：]\s*",r"\s+(?:\d+\.|○|급여|보수)",90)
         date=date_from(pick_text(body,r"마감일\s+",r"등록일",40));posted=date_from(pick_text(body,r"등록일\s+",r"\s+\d+\.|사업체명",40))
         if re.search(r"모집마감\s*[:：]\s*채용 시 마감",body):date="수시"
+        post=agency_pages.kead(body)
+        if post:company=post["company"];jd=post["jd"] or jd;qual=post["qual"] or qual;loc=post["location"] or loc;kind=post["kind"] or kind
     elif key=="work24":
         title=next((m.group(1) for m in re.finditer(r"(\[장애인[^\]]+\][^\n]{5,140}?)\s+조회수",body)),title)
         company=pick_text(body,r"사업체명\s*[:：]\s*",r"\s*(?:-\s*20\d{2}년|○|모집직무|\d+\.)",100)
@@ -224,6 +227,11 @@ def classify_detail(src,url,label,page):
         loc=pick_text(body,r"지역\s+(?=서울|경기|인천|부산|대전|대구|광주|울산|세종|충|전|경|강|제주)",r"고용형태",100)
         kind=pick_text(body,r"고용형태\s+고용형태\s+",r"근무형태",100)
         if re.search(r"채용\s*시\s*마감",title) or re.search(r"채용\s*시\s*마감됩니다",jd+" "+body[max(0,body.find(title)):max(0,body.find(title))+900]):date="수시"
+        post=agency_pages.work24(body,norm(label))
+        if post:
+            company=post["company"];title=post["title"];jd=post["jd"];qual=post["qual"];loc=post["location"];kind=post["kind"]
+            date=post["closing"] if post["closing"]=="수시" else date_from(post["closing"]);posted=date_from(post["posted"])[:10]
+            if post["occupation"] and not agency_pages.IT_OCCUPATION.search(post["occupation"]):return None,"비기술 직종(고용24 분류)"
     elif key=="alio":
         # Prefer explicit agency and body; multi-position or attachment-only notices remain review.
         company=company or next((x for x in page.headings if x and x not in ("공공기관 채용정보","채용정보","상세요강 전체보기","응시자격") and len(x)<70),"")
@@ -288,7 +296,9 @@ def classify_detail(src,url,label,page):
     limit,doubt=eligibility.strictest(eligibility.graduation_check(title,job.get("description"),jd,qual),eligibility.experience_check(title,job.get("description"),jd,qual))
     if limit=="제외":return None,doubt
     if not JUNIOR_EVIDENCE.search(evidence) and not ("관계없음" in qual or "경력 관계없음" in body[:3200]):
-        return None,"신입 허용 근거 부족" if jd or qual else UNREAD
+        # These agencies often leave the field out; a required career was already refused above.
+        if key in ("kead","work24") and jd:doubt=doubt or "신입 지원 가능 여부 미기재"
+        else:return None,"신입 허용 근거 부족" if jd or qual else UNREAD
     disabled="미확인"
     if EXCLUSIVE.search(title+" "+qual):disabled="전용"
     elif DISABILITY.search(title+" "+qual+" "+jd):disabled="우대/전형 문구 확인"
