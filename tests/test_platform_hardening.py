@@ -150,12 +150,11 @@ class Limits(unittest.TestCase):
         with patch("platform_collector.fetch_page") as f:
             errors=pc.discover(W,a)[1]
         f.assert_not_called();self.assertIn("시간 예산으로 나머지 목록 미조회",errors)
-    def test_one_blocked_employer_does_not_stop_others(self):
-        src=source("기업 공식 페이지(장애인 IT)");calls=[]
+    def test_blocked_host_is_asked_once(self):
+        src=source("사람인");calls=[]
         with patch("platform_collector.fetch_page",side_effect=fail(403,calls)),patch("platform_collector.time.sleep"):
-            pc.discover(src,args(max_queries=17))
-        hosts=[urlsplit(u).hostname for u in calls]
-        self.assertGreater(len(hosts),10);self.assertEqual(len(hosts),len(set(hosts)))
+            pc.discover(src,args(max_queries=5))
+        self.assertEqual(len(calls),1)
 class Retry(unittest.TestCase):
     def attempts(self,effect):
         with patch("platform_collector.urlopen",side_effect=effect) as u,patch("platform_collector.time.sleep"):

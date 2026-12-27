@@ -239,7 +239,6 @@ def classify_detail(src,url,label,page):
         meta=page.meta.get("og:title","")
         m=re.match(r"\[([^\]]+)\]\s*(.+?)\s*(?:채용 공고|채용|[-|])",meta)
         if m: company=norm(m[1]); title=title or norm(m[2])
-    if key=="company": company=src.get("company",company)
     if not title or not company: return None,"기업/직무 식별 불가"
     # Restrict classification to posting-specific text; not site-wide menus/recommendations.
     if job:
@@ -269,7 +268,7 @@ def classify_detail(src,url,label,page):
         if re.search(r"경력\s*\d+\s*년\s*이상",want_meta):return None,"경력 필수"
         if not date and re.search(r"마감일\s+(?:상시채용|채용시마감)",body):date="수시"
         if not date:date=date_from(pick_text(body,r"마감일\s+",r"근무지역",70))
-    if not jd and key in ("jobkorea","jasoseol","company"):
+    if not jd and key in ("jobkorea","jasoseol"):
         jd=pick_text(body,r"(?:주요업무|담당업무|직무내용|모집 직무)\s+",r"지원자격|자격요건|우대사항|기업정보",850)
         qual=qual or pick_text(body,r"(?:자격요건|지원자격)\s+",r"우대사항|접수기간|기업정보",650)
         kind=kind or pick_text(body,r"(?:고용형태|근무형태)\s+",r"경력|급여|지원자격|근무시간",70)
@@ -313,7 +312,6 @@ def identities(r):
     def val(i):return str(r[i] or "") if i<len(r) else ""
     out=set()
     for s in identity_sources():
-        if s["key"]=="company":continue
         k=s["key"]
         if val(0).startswith(k+"-") and val(2):out.add((k,val(2)))
         for u in re.findall(r"https?://[^\s;|<>]+",val(4)+" "+val(18)):
@@ -383,18 +381,9 @@ def search_api(src, word):
     out={}
     for item in data.get("web",{}).get("results",[]):
         u=item.get("url","")
-        if src["key"]=="company":
-            # Official company domains/patterns only.
-            if company_source(src,u):out[u]=item.get("title","")
-        else:
-            url=canonical_detail(src,u)
-            if url:out[url]=item.get("title","")
+        url=canonical_detail(src,u)
+        if url:out[url]=item.get("title","")
     return out
-def company_source(src,url):
-    for x in src.get("companies",[]):
-        if urlsplit(url).hostname in x["hosts"] and re.search(x["detail"],url,re.I) and urlsplit(url).scheme=="https":
-            return {**src,"company":x["company"],"hosts":x["hosts"],"detail":x["detail"]}
-    return None
 BLOCK_CODES=(401,403,429,503)
 def is_blocked(exc):
     return isinstance(exc,HTTPError) and exc.code in BLOCK_CODES or str(exc)=="access blocked"
@@ -434,10 +423,8 @@ def discover(src,args):
         attempts+=1
         try:
             page,raw=fetch_page(listing)
-            if src["key"]=="company":
-                items={urljoin(listing,u):t for u,t in page.links if t and company_source(src,urljoin(listing,u)) and DISABILITY.search(t)}
-            else:items=collect_links(src,listing,page,raw)
-            if not items and args.browser and not src["key"]=="company" and not (src["key"]=="work24" and "검색 결과가 없습니다" in norm(" ".join(page.body))):
+            items=collect_links(src,listing,page,raw)
+            if not items and args.browser and not (src["key"]=="work24" and "검색 결과가 없습니다" in norm(" ".join(page.body))):
                 # Only render ordinary successful HTML, never retry explicit access blocks.
                 links=browser_links({"url":listing},args.max_pages)
                 for u,t in links:
@@ -499,16 +486,14 @@ def run_source(src,args,sheet,result,checkpoint,recovery,seen=None):
     blocked=set() # Hosts; one employer refusing access must not stop the others.
     def evaluate(url,label,is_recovery=False):
         """Returns (row, settled). settled=False means the posting could not be checked."""
-        actual=company_source(src,url) if src["key"]=="company" else src
-        if not actual:return None,True
         # Marked before the request: a slow or failing link then waits behind untried ones next time.
         result["seen"][url]=stamp()
         try:
             page,_=fetch_page(url)
-            if urlsplit(getattr(page,"final_url",url)).hostname not in actual["hosts"]:
+            if urlsplit(getattr(page,"final_url",url)).hostname not in src["hosts"]:
                 raise RuntimeError("unexpected redirect")
             result["details"]+=1
-            row,why=classify_detail(actual,url,label,page)
+            row,why=classify_detail(src,url,label,page)
             if row and why:
                 # Saved rows must be eligible; a doubtful one waits in the private history tab.
                 if sheet:
@@ -541,7 +526,7 @@ def run_source(src,args,sheet,result,checkpoint,recovery,seen=None):
         # Preserve original date after actual fresh detail check; never treat recovery as new result.
         url=next(iter(re.findall(r"https?://[^\s;|<>]+",old[18])),None)
         if not url or urlsplit(url).hostname in blocked:continue
-        if src["key"]!="company" and not canonical_detail(src,url):continue
+        if not canonical_detail(src,url):continue
         candidate,settled=evaluate(url,old[3],True)
         if candidate:
             result["pending"].remove(old)
@@ -554,7 +539,7 @@ def run_source(src,args,sheet,result,checkpoint,recovery,seen=None):
         else:
             checkpoint()
     if args.detail_url:
-        items=[(u,"") for u in args.detail_url if (company_source(src,u) if src["key"]=="company" else canonical_detail(src,u))]
+        items=[(u,"") for u in args.detail_url if canonical_detail(src,u)]
         errs=[];attempts=0;success=0
     else:
         items,errs,attempts,success=discover(src,args)
