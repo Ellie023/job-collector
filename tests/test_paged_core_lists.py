@@ -56,6 +56,35 @@ class Recruiter(unittest.TestCase):
         self.assertEqual((r["status"], r["found"], r["nontech"]), ("검색 성공", 1, 1))
         self.assertEqual(r["candidates"][0][4], "https://smileshark.recruiter.co.kr/career/jobs/1")
 
+class Nhn(unittest.TestCase):
+    def setUp(self):
+        p = patch.object(ds.time, "sleep"); p.start(); self.addCleanup(p.stop)
+    def job(self, n, name, career, corp="NHN Cloud", end="2999-12-31T23:59:00"):
+        return {"id": str(n), "corporation": {"name": corp, "regionCd": "KR"}, "name": name, "finishYn": "N", "postingYn": "Y", "postingStaDatetime": "2026-10-27T00:00:00",
+                "postingEndDatetime": end, "careerType": {"cd": career}, "employeeType": {"name": "정규"}, "jobSeries": [{"name": "Infra Engineering"}]}
+    def load(self, records):
+        self.calls = []
+        def get(url):
+            self.calls.append(url); parts = urlsplit(url)
+            if parts.path != "/v1/job-postings":
+                return {"result": {"jobPostingContentsItems": [{"title": "주요 업무", "contents": ["클라우드 서버 운영 " * 15]}, {"title": "자격 요건", "contents": ["Linux와 네트워크 이해"], "footer": ""}]}}
+            page = int(parse_qs(parts.query)["page"][0]); rows = records[page * 30:page * 30 + 30]
+            return {"result": rows, "totalCount": len(rows)}
+        return ds.LISTINGS["NHN Cloud"][0](get, "NHN Cloud")
+    def test_keeps_one_affiliate_and_stores_only_new_graduate_work(self):
+        others = [self.job(100 + n, "게임 서버 개발", "B002", corp="NHN") for n in range(30)]
+        jobs, complete = self.load(others + [self.job(1, "클라우드 시스템 엔지니어", "B002", end="2099-01-03T23:59:00"), self.job(2, "스토리지 엔진 개발", "B003"), self.job(3, "회계", "B001")])
+        self.assertTrue(complete); self.assertEqual([(j["_id"], j["_career"], j["_entry"]) for j in jobs], [("1", "신입", None), ("2", "경력", False), ("3", "경력무관", None)])
+        self.assertEqual((jobs[0]["validThrough"], jobs[1]["validThrough"]), ("2099-01-03T23:59:00+09:00", None))
+        self.assertFalse(any(u.endswith("/2") for u in self.calls))  # No detail request for experienced hires.
+        src = next(s for s in json.loads((c.ROOT/"sources.json").read_text()) if s["company"] == "NHN Cloud")
+        with patch.object(c, "load_listing", return_value=(jobs, True, "")), patch.object(c, "fetch", side_effect=lambda u: c.HTML()):
+            r = c.collect(src, SimpleNamespace(browser=False, max_pages=1), None)
+        self.assertEqual((r["status"], [x[4] for x in r["candidates"]]), ("검색 성공", ["https://careers.nhn.com/recruits/1"]))
+    def test_a_full_last_page_needs_one_more_and_an_empty_board_is_not_complete(self):
+        self.assertTrue(self.load([self.job(n, "법무", "B003") for n in range(30)])[1]); self.assertEqual(len(self.calls), 2)
+        self.assertEqual(self.load([]), ([], False))
+
 class Requests(unittest.TestCase):
     def test_body_makes_a_json_post_in_both_loaders(self):
         class Reply:

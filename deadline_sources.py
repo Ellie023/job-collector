@@ -309,6 +309,43 @@ def recruiter(site):
     return adapter
 
 
+NHN = "https://careers.nhn.com"
+NHN_CAREER = {"B001": "경력무관", "B002": "신입", "B003": "경력"}
+
+def nhn(get, company):
+    """Group career site; the listing carries every affiliate, and company picks one.
+
+    totalCount is only the size of the page, so the end is proven by a page that is not full."""
+    seen, received, size, ended = {}, 0, 30, False
+    for page in range(MAX_PAGES):
+        records = items(get(f"{NHN}/v1/job-postings?" + urlencode({"intensive-recruiting": "", "page": page, "size": size})), "result")
+        seen.update((str(x["id"]), x) for x in records)
+        received += len(records)
+        if len(records) < size:
+            ended = True
+            break
+        time.sleep(.2)
+    out = []
+    for number, x in seen.items():
+        if (x.get("corporation") or {}).get("name") != company:
+            continue
+        kind, career = str((x.get("employeeType") or {}).get("name") or ""), NHN_CAREER.get((x.get("careerType") or {}).get("cd"), "")
+        is_open, end, text = x.get("finishYn") == "N" and x.get("postingYn") == "Y", str(x.get("postingEndDatetime") or ""), ""
+        if is_open and career != "경력":
+            try:
+                parts = get(f"{NHN}/v1/job-postings/{number}")["result"]["jobPostingContentsItems"]
+                text = plain("<br>".join(str(t) for p in parts for t in (p.get("title"), *(p.get("contents") or []), p.get("footer")) if t))
+            except Exception:
+                text = ""  # The collector then reports the posting text as unread.
+        out.append(posting(number, x.get("name"), f"{NHN}/recruits/{number}", company, None if end.startswith("2999") else kst_iso(end),
+            status="open" if is_open else "closed", kind={"정규": "정규직", "계약": "계약직"}.get(kind, kind),
+            text=" ; ".join([career, *dict.fromkeys(str(s.get("name")) for s in x.get("jobSeries") or [])]),
+            korea=str((x.get("corporation") or {}).get("regionCd") or "KR").upper() == "KR", posted=str(x.get("postingStaDatetime") or "")[:10],
+            entry=False if career == "경력" else None, career=career, body=text))
+    # An empty board is not credible for the whole group; repeats mean the pages shifted while read.
+    return out, ended and bool(seen) and len(seen) == received
+
+
 GH = "https://boards-api.greenhouse.io/v1/boards/"
 # name: (adapter, API hosts, extra public posting hosts, aliases)
 LISTINGS = {
@@ -324,6 +361,7 @@ LISTINGS = {
     "메가존클라우드": (ninehire("https://career.megazone.com", "f3b6f7b0-94a2-11ec-990c-a70e6ab23542", r"^메가존클라우드"), {"career.megazone.com"}, set(), ["MegazoneCloud", "Megazone Cloud"]),
     "베스핀글로벌": (ninehire("https://bespinglobalrecruit.ninehire.site", "88c2a790-ac89-11ef-a560-bf5ce29a44e4"), {"bespinglobalrecruit.ninehire.site"}, set(), ["Bespin Global"]),
     "스마일샤크": (recruiter("smileshark.recruiter.co.kr"), {"api-recruiter.recruiter.co.kr"}, {"smileshark.recruiter.co.kr"}, ["SmileShark"]),
+    "NHN Cloud": (nhn, {"careers.nhn.com"}, set(), ["NHN클라우드", "엔에이치엔클라우드"]),
     "사람인": (saramin, {"oapi.saramin.co.kr"}, {"www.saramin.co.kr", "m.saramin.co.kr"}, []),
     "점핏": (jumpit, {"jumpit-api.saramin.co.kr"}, {"jumpit.saramin.co.kr"}, []),
 }
