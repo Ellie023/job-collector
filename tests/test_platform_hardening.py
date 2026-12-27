@@ -120,10 +120,10 @@ class Coverage(unittest.TestCase):
     def test_no_cap_without_time_budget_is_refused(self):
         with patch.object(sys,"argv",["x","--max-details","0"]),patch("sys.stderr"):
             with self.assertRaises(SystemExit):pc.main()
-    def test_slow_sources_run_last(self):
+    def test_run_order(self):
         from platform_sources import run_order,sources
         names=[s["name"] for s in sources()];order=run_order(names)
-        self.assertEqual(sorted(order),sorted(names));self.assertEqual(order[-2:],["한국장애인고용공단","고용24(장애인 IT)"]);self.assertEqual(order[:2],["사람인","잡코리아"])
+        self.assertEqual(sorted(order),sorted(names));self.assertEqual(order[-1],"고용24(장애인 IT)");self.assertEqual(order[:3],["한국장애인고용공단","사람인","잡코리아"])
     def test_stored_links_skip_detail(self):
         calls=[];items=[(link(1),"백엔드"),(link(2),"백엔드"),(link(3),"백엔드")]
         r=run(serve(calls,company="B사"),items,Fake([row(number="1"),row(number="2")]))
