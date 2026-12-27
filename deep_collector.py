@@ -53,7 +53,10 @@ CORE = {employer_key(s["company"]) for s in json.loads((ROOT/"sources.json").rea
 # identifies them. Do not infer identity from words appearing in an unrelated JD.
 CORE |= {employer_key(x) for x in ("토스페이먼츠","토스뱅크","토스증권","토스인슈어런스","당근페이")}
 
-def excluded_core(company): return employer_key(company) in CORE
+# Do not exclude unrelated employers just because their name starts with SK.
+SK_CAREERS = {employer_key(x) for x in ("SK AX","SK하이닉스","SK텔레콤","SK이노베이션","SK브로드밴드","SK스퀘어","SK온","SK쉴더스","SK플래닛","SK네트웍스","SK C&C")}
+def excluded_core(company):
+    return employer_key(company) in CORE or employer_key(company) in SK_CAREERS
 def clean_html(x):
     import html
     h=HTML(); h.feed(html.unescape(str(x or ""))); return "\n".join(norm(t) for t in h.body if norm(t))

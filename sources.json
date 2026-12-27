@@ -15,5 +15,14 @@
  {"company":"베스핀글로벌","url":"https://bespinglobalrecruit.ninehire.site/career","detail":"/job_posting/[A-Za-z0-9]+","scope":"베스핀글로벌"},
  {"company":"가비아","url":"https://careers.gabia.com/recruit/jobs","detail":"/recruit/view/(?:[A-Za-z0-9_-]+|\\?seq=[A-Za-z0-9%+_=-]+)(?:[&#]|$)","scope":"가비아"},
  {"company":"카페24","url":"https://www.cafe24corp.com/recruit/jobs","inline":"cafe24","detail":"(?!)","scope":"카페24 공식 목록 내 본문, 개별 URL이 없어 검토만"},
- {"company":"스마일샤크","url":"https://smileshark.recruiter.co.kr/career/job","detail":"/career/jobs/[0-9]+","scope":"스마일샤크"}
+ {"company":"스마일샤크","url":"https://smileshark.recruiter.co.kr/career/job","detail":"/career/jobs/[0-9]+","scope":"스마일샤크"},
+ {"company":"포스코DX","url":"https://recruit.posco.com/h22a01-front/H22A1000.html","detail":"/H22A1001\\.html\\?id=\\d+","daily":true,"aliases":["포스코디엑스","POSCO DX"],"shared":true},
+ {"company":"롯데이노베이트","url":"https://recruit.lotte.co.kr/apply/announcement","detail":"/apply/announcement/detail/\\d+","daily":true,"aliases":["롯데정보통신","LOTTE INNOVATE"],"shared":true},
+ {"company":"신세계I&C","url":"https://job.shinsegae.com/rcrut","detail":"/rcrut/detail/\\d+","daily":true,"aliases":["신세계아이앤씨","신세계아이엔씨","신세계INC"],"shared":true},
+ {"company":"KT DS","url":"https://recruit.kt.com/careers","detail":"/careers/\\d+","daily":true,"aliases":["케이티디에스","kt ds"],"shared":true},
+ {"company":"현대오토에버","url":"https://career.hyundai-autoever.com/ko/apply","detail":"/ko/o/\\d+","daily":true,"aliases":["Hyundai AutoEver"]},
+ {"company":"CJ올리브네트웍스","url":"https://www.cjolivenetworks.co.kr/recruit/job_notice","detail":"/(?:bestDetail|detail)\\.fo\\?zz_jo_num=","daily":true,"aliases":["CJ OliveNetworks"],"shared":true,"hosts":["recruit.cj.net"]},
+ {"company":"두나무","url":"https://careers.dunamu.com/","detail":"/detail/\\d+","daily":true,"aliases":["Dunamu"]},
+ {"company":"카카오뱅크","url":"https://recruit.kakaobank.com/jobs","detail":"/jobs/\\d+","daily":true,"aliases":["KakaoBank"]},
+ {"company":"SK그룹","url":"https://www.skcareers.com/Recruit","detail":"/Recruit/Detail/[A-Za-z0-9_-]+","daily":true,"aliases":[],"shared":true,"scope":"SK Careers 공통 채용판의 기술 직무, 채용 법인별 저장"}
 ]

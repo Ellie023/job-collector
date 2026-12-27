@@ -291,28 +291,6 @@
   {
     "day": 2,
     "group": "국내 대기업 IT 계열사",
-    "company": "CJ올리브네트웍스",
-    "url": "https://www.cjolivenetworks.co.kr/recruit/job_notice",
-    "detail": "/(?:bestDetail|detail)\\.fo\\?[^#]*zz_jo_num=",
-    "hosts": [
-      "recruit.cj.net"
-    ],
-    "large": true,
-    "card_title": true,
-    "max_pages": 10
-  },
-  {
-    "day": 2,
-    "group": "국내 대기업 IT 계열사",
-    "company": "현대오토에버",
-    "url": "https://career.hyundai-autoever.com/ko/apply",
-    "detail": "/ko/o/[0-9]+",
-    "large": true,
-    "card_title": true
-  },
-  {
-    "day": 2,
-    "group": "국내 대기업 IT 계열사",
     "company": "한화시스템 ICT",
     "url": "https://www.hanwhain.com/portal/apply/recruit",
     "detail": "/portal/apply/(?:recruit[-/])?(?:view|detail)|/portal/apply/recruit/[^/?#]+|/portal/apply/recruit\\?[^#]*(?:seq|id|no)=",
@@ -449,19 +427,6 @@
   },
   {
     "day": 3,
-    "group": "두나무",
-    "company": "두나무",
-    "url": "https://www.dunamu.com/careers/jobs",
-    "detail": "/careers/jobs/[^/?#]+|/dunamu/jobs/[0-9]+",
-    "named": true,
-    "hosts": [
-      "dunamu.com",
-      "career.dunamu.com",
-      "job-boards.greenhouse.io"
-    ]
-  },
-  {
-    "day": 3,
     "group": "센드버드",
     "company": "센드버드",
     "url": "https://sendbird.com/careers",
@@ -482,18 +447,6 @@
     "detail": "/ko/o/[0-9]+",
     "named": true,
     "card_title": true
-  },
-  {
-    "day": 3,
-    "group": "기타 핀테크·커머스·모빌리티",
-    "company": "카카오뱅크",
-    "url": "https://recruit.kakaobank.com/jobs",
-    "detail": "/jobs/[0-9]+",
-    "named": true,
-    "card_title": true,
-    "api": {
-      "type": "kakaobank"
-    }
   },
   {
     "day": 4,
