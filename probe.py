@@ -2,6 +2,14 @@ import json,urllib.request
 B="https://careers.nhn.com"
 def show(k,v): print("PROBE",k,json.dumps(v,ensure_ascii=False)[:6500],flush=True)
 def get(path):
+    import time
+    for n in range(4):
+        t=time.time()
+        try: return once(path)
+        except Exception as e:
+            show("try",[n,path,repr(e)[:120],round(time.time()-t,1)]); time.sleep(5)
+    raise RuntimeError("gave up")
+def once(path):
     with urllib.request.urlopen(urllib.request.Request(B+path,headers={"User-Agent":"CareerMonitor/1.0 (public job links; low frequency)","Accept":"application/json"}),timeout=20) as r: return json.loads(r.read())
 allj=[]
 for p in range(4):
